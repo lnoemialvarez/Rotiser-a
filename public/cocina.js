@@ -242,8 +242,12 @@ el.btnFullscreen.addEventListener('click', () => {
 connectSse({
   onReconnect: () => refreshKitchen().catch(() => {}),
   'order:created': (data) => {
-    playNewOrderChime();
-    if (data?.order) {
+    const items = data?.order?.items || [];
+    const hasFood = items.some(
+      (i) => !['gaseosas', 'cervezas', 'bebidas'].includes((i.category_name || '').toLowerCase())
+    );
+    if (hasFood) {
+      playNewOrderChime();
       showToast(`Nuevo pedido #${data.order.order_number}`);
     }
     refreshKitchen().catch(() => {});
