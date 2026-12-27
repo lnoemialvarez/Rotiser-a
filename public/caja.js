@@ -1,0 +1,521 @@
+import {
+  api,
+  escapeHtml,
+  formatMoney,
+  formatQty,
+  formatTime,
+  STATUS_LABELS,
+  showToast,
+  connectSse,
+  setupWifiModal,
+  buildTicketText,
+} from '/common.js';
+
+const state = {
+  categories: [],
+  products: [],
+  quickNotes: [],
+  selectedCategoryId: 'all',
+  search: '',
+  cart: [], // { uid, productId, variantId, productName, variantName, price, quantity, notes }
+  orderType: 'mostrador',
+  paymentMethod: 'efectivo',
+  editingNoteUid: null,
+  liveOrders: [],
+};
+
+const el = {
+  searchInput: document.getElementById('searchInput'),
+  categoryPills: document.getElementById('categoryPills'),
+  productGrid: document.getElementById('productGrid'),
+  cartItems: document.getElementById('cartItems'),
+  cartTotal: document.getElementById('cartTotal'),
+  customerName: document.getElementById('customerName'),
+  orderNotes: document.getElementById('orderNotes'),
+  cashBox: document.getElementById('cashBox'),
+  cashReceived: document.getElementById('cashReceived'),
+  changePreview: document.getElementById('changePreview'),
+  mixedBox: document.getElementById('mixedBox'),
+  mixEfectivo: document.getElementById('mixEfectivo'),
+  mixTransferencia: document.getElementById('mixTransferencia'),
+  mixTarjeta: document.getElementById('mixTarjeta'),
+  mixDiffLabel: document.getElementById('mixDiffLabel'),
+  btnConfirmOrder: document.getElementById('btnConfirmOrder'),
+  btnClearCart: document.getElementById('btnClearCart'),
+  liveOrdersRow: document.getElementById('liveOrdersRow'),
+  noteModal: document.getElementById('noteModal'),
+  noteModalTitle: document.getElementById('noteModalTitle'),
+  quickNoteChips: document.getElementById('quickNoteChips'),
+  customItemNote: document.getElementById('customItemNote'),
+  ticketModal: document.getElementById('ticketModal'),
+  ticketPreview: document.getElementById('ticketPreview'),
+};
+
+function getCartTotal() {
+  return Math.round(
+    state.cart.reduce((acc, item) => acc + item.price * item.quantity, 0) * 100
+  ) / 100;
+}
+
+function getStockBadge(product) {
+  if (!product.track_stock && !product.is_combo) {
+    return '';
+  }
+  const qty = product.effective_stock_qty;
+  if (qty <= 0) {
+    return `<span class="badge badge-out">Sin stock (${formatQty(qty)})</span>`;
+  }
+  if (!product.is_combo && qty <= product.low_stock_threshold) {
+    return `<span class="badge badge-low">Stock bajo: ${formatQty(qty)}</span>`;
+  }
+  return `<span class="badge badge-ok">Stock: ${formatQty(qty)}</span>`;
+}
+
+function renderCategories() {
+  const pills = [
+    `<button type="button" class="pill ${state.selectedCategoryId === 'all' ? 'active' : ''}" data-cat="all">Todos</button>`,
+    ...state.categories.map(
+      (c) =>
+        `<button type="button" class="pill ${String(state.selectedCategoryId) === String(c.id) ? 'active' : ''}" data-cat="${c.id}">${escapeHtml(c.name)}</button>`
+    ),
+  ];
+  el.categoryPills.innerHTML = pills.join('');
+}
+
+function renderProducts() {
+  const q = state.search.trim().toLowerCase();
+  const filtered = state.products.filter((p) => {
+    const matchCat =
+      state.selectedCategoryId === 'all' ||
+      String(p.category_id) === String(state.selectedCategoryId);
+    const matchQuery =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.description.toLowerCase().includes(q) ||
+      p.category_name.toLowerCase().includes(q);
+    return matchCat && matchQuery;
+  });
+
+  if (filtered.length === 0) {
+    el.productGrid.innerHTML =
+      '<div class="card" style="padding:24px;color:var(--muted);grid-column:1/-1;text-align:center;">No hay productos que coincidan con la búsqueda.</div>';
+    return;
+  }
+
+  el.productGrid.innerHTML = filtered
+    .map((p) => {
+      const variantsHtml = p.variants
+        .map(
+          (v) => `
+          <button type="button" class="variant-btn" data-product-id="${p.id}" data-variant-id="${v.id}">
+            <span>${escapeHtml(v.name)}</span>
+            <span class="variant-price">${formatMoney(v.price)}</span>
+          </button>`
+        )
+        .join('');
+
+      return `
+        <article class="card product-card">
+          <div>
+            <div class="product-header">
+              <h3 class="product-title">${escapeHtml(p.name)}</h3>
+              ${getStockBadge(p)}
+            </div>
+            ${p.description ? `<p class="product-desc">${escapeHtml(p.description)}</p>` : ''}
+          </div>
+          <div class="variant-list">
+            ${variantsHtml}
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function addToCart(productId, variantId) {
+  const product = state.products.find((p) => p.id === Number(productId));
+  if (!product) return;
+  const variant = product.variants.find((v) => v.id === Number(variantId));
+  if (!variant) return;
+
+  if ((product.track_stock || product.is_combo) && product.effective_stock_qty <= 0) {
+    showToast(`Atención: "${product.name}" figura sin stock.`, true);
+  }
+
+  // Agrupa si ya existe la misma variante sin notas personalizadas
+  const existing = state.cart.find(
+    (item) => item.variantId === variant.id && !item.notes
+  );
+  if (existing) {
+    existing.quantity += 1;
+  } else {
+    state.cart.push({
+      uid: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      productId: product.id,
+      variantId: variant.id,
+      productName: product.name,
+      variantName: variant.name,
+      price: variant.price,
+      quantity: 1,
+      notes: '',
+    });
+  }
+  renderCart();
+}
+
+function renderCart() {
+  const total = getCartTotal();
+  el.cartTotal.textContent = formatMoney(total);
+  el.btnConfirmOrder.disabled = state.cart.length === 0;
+
+  if (state.cart.length === 0) {
+    el.cartItems.innerHTML =
+      '<div style="color:var(--muted);text-align:center;padding:24px 8px;">Tocá un producto para sumarlo al pedido.</div>';
+  } else {
+    el.cartItems.innerHTML = state.cart
+      .map(
+        (item) => `
+        <div class="cart-item" data-uid="${escapeHtml(item.uid)}">
+          <div class="cart-item-top">
+            <div>
+              <strong>${escapeHtml(item.productName)}</strong>
+              <div style="font-size:0.82rem;color:var(--muted);">${escapeHtml(item.variantName)} · ${formatMoney(item.price)} c/u</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="remove" title="Quitar">✕</button>
+          </div>
+          ${item.notes ? `<div class="cart-item-note">Nota: ${escapeHtml(item.notes)}</div>` : ''}
+          <div class="cart-item-controls">
+            <div class="qty-box">
+              <button type="button" data-action="dec">-</button>
+              <strong style="min-width:20px;text-align:center;">${item.quantity}</strong>
+              <button type="button" data-action="inc">+</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="note">
+              ${item.notes ? 'Editar nota' : '+ Aclaración'}
+            </button>
+            <strong>${formatMoney(item.price * item.quantity)}</strong>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  updatePaymentPreviews();
+}
+
+function updatePaymentPreviews() {
+  const total = getCartTotal();
+  el.cashBox.style.display = state.paymentMethod === 'efectivo' ? 'block' : 'none';
+  el.mixedBox.style.display = state.paymentMethod === 'mixto' ? 'block' : 'none';
+
+  if (state.paymentMethod === 'efectivo') {
+    const rec = Number(el.cashReceived.value || 0);
+    if (!rec || rec <= total) {
+      el.changePreview.textContent = rec > 0 && rec < total ? 'Falta efectivo' : '$0';
+      el.changePreview.style.color = rec > 0 && rec < total ? 'var(--danger)' : 'var(--success)';
+    } else {
+      el.changePreview.textContent = formatMoney(rec - total);
+      el.changePreview.style.color = 'var(--success)';
+    }
+  } else if (state.paymentMethod === 'mixto') {
+    const sum =
+      Number(el.mixEfectivo.value || 0) +
+      Number(el.mixTransferencia.value || 0) +
+      Number(el.mixTarjeta.value || 0);
+    const diff = Math.round((total - sum) * 100) / 100;
+    if (Math.abs(diff) <= 0.01) {
+      el.mixDiffLabel.textContent = 'Monto completo cubierto.';
+      el.mixDiffLabel.style.color = 'var(--success)';
+    } else if (diff > 0) {
+      el.mixDiffLabel.textContent = `Falta cubrir: ${formatMoney(diff)}`;
+      el.mixDiffLabel.style.color = 'var(--warning)';
+    } else {
+      el.mixDiffLabel.textContent = `Excede por: ${formatMoney(Math.abs(diff))}`;
+      el.mixDiffLabel.style.color = 'var(--danger)';
+    }
+  }
+}
+
+function openNoteModal(uid) {
+  const item = state.cart.find((c) => c.uid === uid);
+  if (!item) return;
+  state.editingNoteUid = uid;
+  el.noteModalTitle.textContent = `Aclaración: ${item.productName} (${item.variantName})`;
+
+  const activeTokens = new Set(
+    item.notes
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
+  el.quickNoteChips.innerHTML = state.quickNotes
+    .map(
+      (qn) =>
+        `<button type="button" class="chip-btn ${activeTokens.has(qn.label) ? 'active' : ''}" data-note-label="${escapeHtml(qn.label)}">${escapeHtml(qn.label)}</button>`
+    )
+    .join('');
+
+  const quickSet = new Set(state.quickNotes.map((q) => q.label));
+  const customParts = Array.from(activeTokens).filter((t) => !quickSet.has(t));
+  el.customItemNote.value = customParts.join(', ');
+  el.noteModal.classList.remove('hidden');
+}
+
+function renderLiveOrders() {
+  if (state.liveOrders.length === 0) {
+    el.liveOrdersRow.innerHTML =
+      '<div style="color:var(--muted);font-size:0.9rem;">No hay pedidos activos en cocina en este momento.</div>';
+    return;
+  }
+
+  const badgeClass = {
+    pending: 'badge-low',
+    preparing: 'badge-info',
+    ready: 'badge-ok',
+  };
+
+  el.liveOrdersRow.innerHTML = state.liveOrders
+    .map(
+      (o) => `
+      <div class="mini-order-pill">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>#${o.order_number} ${o.customer_name ? `· ${escapeHtml(o.customer_name)}` : ''}</strong>
+          <span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>
+        </div>
+        <div style="font-size:0.82rem;color:var(--muted);">
+          ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems
+        </div>
+        ${
+          o.kitchen_status === 'ready'
+            ? `<button type="button" class="btn btn-success btn-sm" data-deliver-id="${o.id}">Marcar Entregado</button>`
+            : ''
+        }
+      </div>
+    `
+    )
+    .join('');
+}
+
+async function loadCatalog() {
+  const data = await api('/api/catalog');
+  state.categories = data.categories;
+  state.products = data.products;
+  state.quickNotes = data.quickNotes;
+  renderCategories();
+  renderProducts();
+}
+
+async function loadLiveOrders() {
+  const data = await api('/api/orders?activeKitchenOnly=1');
+  state.liveOrders = data.orders;
+  renderLiveOrders();
+}
+
+async function confirmOrder() {
+  if (state.cart.length === 0) return;
+  const total = getCartTotal();
+  const payload = {
+    customerName: el.customerName.value.trim(),
+    orderType: state.orderType,
+    paymentMethod: state.paymentMethod,
+    notes: el.orderNotes.value.trim(),
+    items: state.cart.map((c) => ({
+      variantId: c.variantId,
+      quantity: c.quantity,
+      notes: c.notes,
+    })),
+  };
+
+  if (state.paymentMethod === 'efectivo') {
+    const rec = Number(el.cashReceived.value || 0);
+    payload.cashReceived = rec > 0 ? rec : total;
+  } else if (state.paymentMethod === 'mixto') {
+    payload.paymentDetails = {
+      efectivo: Number(el.mixEfectivo.value || 0),
+      transferencia: Number(el.mixTransferencia.value || 0),
+      tarjeta: Number(el.mixTarjeta.value || 0),
+    };
+  }
+
+  el.btnConfirmOrder.disabled = true;
+  try {
+    const { order } = await api('/api/orders', { method: 'POST', body: payload });
+    showToast(`Pedido #${order.order_number} enviado a cocina`);
+
+    // Limpiar carrito
+    state.cart = [];
+    el.customerName.value = '';
+    el.orderNotes.value = '';
+    el.cashReceived.value = '';
+    el.mixEfectivo.value = '0';
+    el.mixTransferencia.value = '0';
+    el.mixTarjeta.value = '0';
+    renderCart();
+
+    // Mostrar comprobante no fiscal
+    el.ticketPreview.textContent = buildTicketText(order);
+    el.ticketModal.classList.remove('hidden');
+
+    await Promise.all([loadCatalog(), loadLiveOrders()]);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.btnConfirmOrder.disabled = state.cart.length === 0;
+  }
+}
+
+// Listeners
+el.searchInput.addEventListener('input', (ev) => {
+  state.search = ev.target.value;
+  renderProducts();
+});
+
+el.categoryPills.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-cat]');
+  if (!btn) return;
+  state.selectedCategoryId = btn.dataset.cat;
+  renderCategories();
+  renderProducts();
+});
+
+el.productGrid.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-variant-id]');
+  if (!btn) return;
+  addToCart(btn.dataset.productId, btn.dataset.variantId);
+});
+
+el.cartItems.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-action]');
+  if (!btn) return;
+  const row = btn.closest('[data-uid]');
+  const uid = row?.dataset.uid;
+  const idx = state.cart.findIndex((c) => c.uid === uid);
+  if (idx === -1) return;
+
+  const action = btn.dataset.action;
+  if (action === 'inc') state.cart[idx].quantity += 1;
+  if (action === 'dec') {
+    state.cart[idx].quantity -= 1;
+    if (state.cart[idx].quantity <= 0) state.cart.splice(idx, 1);
+  }
+  if (action === 'remove') state.cart.splice(idx, 1);
+  if (action === 'note') {
+    openNoteModal(uid);
+    return;
+  }
+  renderCart();
+});
+
+document.querySelectorAll('[data-order-type]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.orderType = btn.dataset.orderType;
+    document.querySelectorAll('[data-order-type]').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+  });
+});
+
+document.querySelectorAll('[data-pay]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.paymentMethod = btn.dataset.pay;
+    document.querySelectorAll('[data-pay]').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    updatePaymentPreviews();
+  });
+});
+
+document.querySelectorAll('.cash-quick').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const val = btn.dataset.cash;
+    el.cashReceived.value = val === 'exact' ? String(getCartTotal()) : val;
+    updatePaymentPreviews();
+  });
+});
+
+[el.cashReceived, el.mixEfectivo, el.mixTransferencia, el.mixTarjeta].forEach((input) =>
+  input.addEventListener('input', updatePaymentPreviews)
+);
+
+el.btnClearCart.addEventListener('click', () => {
+  state.cart = [];
+  renderCart();
+});
+
+el.btnConfirmOrder.addEventListener('click', confirmOrder);
+
+el.quickNoteChips.addEventListener('click', (ev) => {
+  const chip = ev.target.closest('.chip-btn');
+  if (chip) chip.classList.toggle('active');
+});
+
+document.getElementById('saveItemNote').addEventListener('click', () => {
+  const item = state.cart.find((c) => c.uid === state.editingNoteUid);
+  if (item) {
+    const selectedChips = Array.from(
+      el.quickNoteChips.querySelectorAll('.chip-btn.active')
+    ).map((b) => b.dataset.noteLabel);
+    const custom = el.customItemNote.value.trim();
+    if (custom) selectedChips.push(custom);
+    item.notes = selectedChips.join(', ');
+    renderCart();
+  }
+  el.noteModal.classList.add('hidden');
+});
+
+document.getElementById('closeNoteModal').addEventListener('click', () => {
+  el.noteModal.classList.add('hidden');
+});
+
+document.getElementById('closeTicketModal').addEventListener('click', () => {
+  el.ticketModal.classList.add('hidden');
+});
+document.getElementById('btnNewOrderModal').addEventListener('click', () => {
+  el.ticketModal.classList.add('hidden');
+});
+document.getElementById('btnPrintTicket').addEventListener('click', () => {
+  window.print();
+});
+
+el.liveOrdersRow.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-deliver-id]');
+  if (!btn) return;
+  try {
+    await api(`/api/orders/${btn.dataset.deliverId}/status`, {
+      method: 'PATCH',
+      body: { status: 'delivered' },
+    });
+    showToast('Pedido marcado como entregado');
+    loadLiveOrders();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+setupWifiModal();
+
+connectSse({
+  onReconnect: () => {
+    loadCatalog().catch(() => {});
+    loadLiveOrders().catch(() => {});
+  },
+  'order:created': () => loadLiveOrders(),
+  'order:updated': (data) => {
+    if (data?.order?.kitchen_status === 'ready') {
+      showToast(`Pedido #${data.order.order_number} ¡LISTO EN COCINA!`);
+    }
+    loadLiveOrders();
+  },
+  'order:cancelled': () => {
+    loadLiveOrders();
+    loadCatalog();
+  },
+  'stock:updated': () => loadCatalog(),
+  'catalog:updated': () => loadCatalog(),
+});
+
+Promise.all([loadCatalog(), loadLiveOrders()]).catch((err) =>
+  showToast(err.message, true)
+);
