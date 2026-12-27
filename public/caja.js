@@ -180,7 +180,9 @@ function addToCart(productId, variantId, optionsOrNotes = '') {
 
   const opts =
     typeof optionsOrNotes === 'string' ? { notes: optionsOrNotes } : optionsOrNotes || {};
-  const cleanNotes = String(opts.notes || '').trim();
+  const extraNotes = String(opts.extraNotes || '').trim();
+  const manualNotes = String(opts.manualNotes ?? opts.notes ?? '').trim();
+  const cleanNotes = [extraNotes, manualNotes].filter(Boolean).join(' | ');
   const extraPrice = Number(opts.extraPrice || 0);
   const extraVariantIds = Array.isArray(opts.extraVariantIds)
     ? opts.extraVariantIds.map(Number).filter(Boolean)
@@ -201,10 +203,15 @@ function addToCart(productId, variantId, optionsOrNotes = '') {
       uid: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       productId: product.id,
       variantId: variant.id,
+      categoryName: product.category_name || '',
       productName: product.name,
       variantName: variant.name,
+      basePrice: variant.price,
+      extraPrice,
       price: unitPrice,
       quantity: 1,
+      extraNotes,
+      manualNotes,
       notes: cleanNotes,
       extraVariantIds,
     });
@@ -275,9 +282,20 @@ function findFriesExtra(keyword) {
   });
 }
 
-function handleProductTap(productId) {
+function openFriesModalForCartItem(uid) {
+  const item = state.cart.find((c) => c.uid === uid);
+  if (!item) return;
+  const product = state.products.find((p) => p.id === item.productId);
+  if (!product) return;
+  handleProductTap(product.id, uid);
+}
+
+function handleProductTap(productId, editingCartUid = null) {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product || !product.variants.length) return;
+  const editingItem = editingCartUid
+    ? state.cart.find((c) => c.uid === editingCartUid)
+    : null;
 
   const catLower = (product.category_name || '').toLowerCase();
   const nameLower = (product.name || '').toLowerCase();
@@ -316,13 +334,16 @@ function handleProductTap(productId) {
 
   if (isFries) {
     const defaultVar = product.variants[0];
+    const selectedVar = editingItem
+      ? product.variants.find((v) => v.id === editingItem.variantId) || defaultVar
+      : defaultVar;
     const variantSelectorHtml =
       product.variants.length > 1
         ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(product.variants.length, 2)}, 1fr);gap:8px;margin-bottom:10px;">
             ${product.variants
               .map(
-                (v, idx) => `
-              <button type="button" class="variant-picker-btn modal-var-option ${idx === 0 ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
+                (v) => `
+              <button type="button" class="variant-picker-btn modal-var-option ${v.id === selectedVar.id ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
                 <span>${escapeHtml(v.name)}</span>
                 <span style="color:var(--primary);">${formatMoney(v.price)}</span>
               </button>`
@@ -334,16 +355,19 @@ function handleProductTap(productId) {
     const extrasHtml = friesExtras
       .map(({ prod, group, title }) => {
         const exVar = prod.variants[0];
+        const isChecked = editingItem
+          ? (editingItem.extraVariantIds || []).includes(exVar.id)
+          : false;
         return `
           <div style="border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--surface-alt);overflow:hidden;">
             <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;cursor:pointer;">
               <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
-                <input type="checkbox" class="extra-prod-chk" data-merge-extra="1" data-extra-title="${escapeHtml(title)}" data-ex-prod="${prod.id}" data-ex-var="${exVar.id}" data-ex-price="${exVar.price}" data-ex-group="${group}" />
+                <input type="checkbox" class="extra-prod-chk" ${isChecked ? 'checked' : ''} data-merge-extra="1" data-extra-title="${escapeHtml(title)}" data-ex-prod="${prod.id}" data-ex-var="${exVar.id}" data-ex-price="${exVar.price}" data-ex-group="${group}" />
                 ${escapeHtml(title)}
               </span>
               <strong style="color:var(--primary);">+${formatMoney(exVar.price)}</strong>
             </label>
-            <div class="extra-subpanel" style="display:none;" data-subpanel-group="${group}">
+            <div class="extra-subpanel" style="display:${isChecked ? 'block' : 'none'};" data-subpanel-group="${group}">
               ${buildChipSelectorHtml(group)}
             </div>
           </div>`;
@@ -351,15 +375,23 @@ function handleProductTap(productId) {
       .join('');
 
     const fallbackModHtml = extrasHtml || buildIncludedModifiersHtml();
+    const initialExtraTotal = editingItem ? Number(editingItem.extraPrice || 0) : 0;
 
     el.variantModalBody.innerHTML = `
       ${descHtml}
       ${variantSelectorHtml}
       ${fallbackModHtml}
-      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:8px;" data-base-price="${defaultVar.price}" data-pick-prod="${product.id}" data-pick-var="${defaultVar.id}" ${extrasHtml ? '' : 'data-collect-included-mods="1"'}>
-        Agregar (${formatMoney(defaultVar.price)})
+      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:8px;" data-editing-uid="${escapeHtml(editingCartUid || '')}" data-base-price="${selectedVar.price}" data-pick-prod="${product.id}" data-pick-var="${selectedVar.id}" ${extrasHtml ? '' : 'data-collect-included-mods="1"'}>
+        ${editingItem ? 'Guardar cambios' : 'Agregar'} (${formatMoney(selectedVar.price + initialExtraTotal)})
       </button>
     `;
+    if (editingItem?.extraNotes) {
+      el.variantModalBody.querySelectorAll('.extra-option-chip').forEach((chip) => {
+        if (editingItem.extraNotes.includes(chip.dataset.chipLabel)) {
+          chip.classList.add('active');
+        }
+      });
+    }
     el.variantModal.classList.remove('hidden');
     return;
   }
@@ -432,6 +464,16 @@ function handleProductTap(productId) {
   el.variantModal.classList.remove('hidden');
 }
 
+function isNoNoteCategory(categoryName) {
+  const cat = (categoryName || '').toLowerCase();
+  return (
+    cat.includes('empanada') ||
+    cat.includes('gaseosa') ||
+    cat.includes('cerveza') ||
+    cat.includes('bebida')
+  );
+}
+
 function renderCart() {
   const total = getCartTotal();
   el.cartTotal.textContent = formatMoney(total);
@@ -447,6 +489,8 @@ function renderCart() {
     .map((item) => {
       const varLabel =
         item.variantName === 'Única' ? '' : `${escapeHtml(item.variantName)} · `;
+      const hideNote = isNoNoteCategory(item.categoryName);
+      const isFries = (item.categoryName || '').toLowerCase().includes('papa');
       return `
         <div class="cart-item" data-uid="${escapeHtml(item.uid)}">
           <div class="cart-item-top">
@@ -463,9 +507,18 @@ function renderCart() {
               <strong style="min-width:20px;text-align:center;">${item.quantity}</strong>
               <button type="button" data-action="inc">+</button>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="note">
-              ${item.notes ? 'Editar nota' : '+ Nota'}
-            </button>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              ${
+                isFries
+                  ? `<button type="button" class="btn btn-secondary btn-sm" data-action="fries-extras">+ Aderezos</button>`
+                  : ''
+              }
+              ${
+                hideNote
+                  ? ''
+                  : `<button type="button" class="btn btn-secondary btn-sm" data-action="note">${item.manualNotes ? 'Editar nota' : '+ Nota'}</button>`
+              }
+            </div>
             <strong>${formatMoney(item.price * item.quantity)}</strong>
           </div>
         </div>
@@ -526,44 +579,32 @@ function openCheckoutModal() {
 
 function openNoteModal(uid) {
   const item = state.cart.find((c) => c.uid === uid);
-  if (!item) return;
+  if (!item || isNoNoteCategory(item.categoryName)) return;
   state.editingNoteUid = uid;
   el.noteModalTitle.textContent = `Nota: ${item.productName}`;
 
+  const currentManual = item.manualNotes !== undefined ? item.manualNotes : item.notes;
   const activeTokens = new Set(
-    item.notes
+    String(currentManual || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
   );
 
-  const groups = [
-    { key: 'aderezo', title: 'Aderezos' },
-    { key: 'condimento', title: 'Condimentos' },
-    { key: 'general', title: 'Aclaraciones' },
-  ];
+  // En + Nota de Caja solo se muestra la aclaración "Para llevar" y nota personalizada (sin aderezos ni condimentos)
+  const paraLlevarExists = state.quickNotes.some(
+    (q) => q.label.toLowerCase() === 'para llevar'
+  );
+  const chipsList = paraLlevarExists ? ['Para llevar'] : [];
 
-  el.quickNoteChips.innerHTML = groups
-    .map((g) => {
-      const items = getNotesByGroup(g.key);
-      if (items.length === 0) return '';
-      return `
-        <div style="width:100%;margin-bottom:6px;">
-          <div style="font-size:0.78rem;font-weight:700;color:var(--muted);margin-bottom:4px;">${g.title}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${items
-              .map(
-                (qn) =>
-                  `<button type="button" class="chip-btn ${activeTokens.has(qn.label) ? 'active' : ''}" data-note-label="${escapeHtml(qn.label)}">${escapeHtml(qn.label)}</button>`
-              )
-              .join('')}
-          </div>
-        </div>
-      `;
-    })
+  el.quickNoteChips.innerHTML = chipsList
+    .map(
+      (label) =>
+        `<button type="button" class="chip-btn ${activeTokens.has(label) ? 'active' : ''}" data-note-label="${escapeHtml(label)}">${escapeHtml(label)}</button>`
+    )
     .join('');
 
-  const quickSet = new Set(state.quickNotes.map((q) => q.label));
+  const quickSet = new Set(chipsList);
   const customParts = Array.from(activeTokens).filter((t) => !quickSet.has(t));
   el.customItemNote.value = customParts.join(', ');
   el.noteModal.classList.remove('hidden');
@@ -583,15 +624,20 @@ function renderLiveOrders() {
   };
 
   el.liveOrdersRow.innerHTML = state.liveOrders
-    .map(
-      (o) => `
+    .map((o) => {
+      const deliveredCount = o.items.filter((i) => i.item_delivered).length;
+      const mostradorProgress =
+        o.order_type === 'mostrador'
+          ? ` · ${deliveredCount}/${o.items.length} entreg.`
+          : '';
+      return `
       <div class="mini-order-pill">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong>#${o.order_number} ${o.customer_name ? `· ${escapeHtml(o.customer_name)}` : ''}</strong>
           <span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>
         </div>
         <div style="font-size:0.82rem;color:var(--muted);">
-          ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems
+          ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems${mostradorProgress}
         </div>
         <div style="display:flex;gap:6px;margin-top:2px;">
           <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-detail-id="${o.id}">Ver detalle</button>
@@ -602,8 +648,8 @@ function renderLiveOrders() {
           }
         </div>
       </div>
-    `
-    )
+    `;
+    })
     .join('');
 }
 
@@ -616,6 +662,7 @@ function openOrderDetail(orderId) {
     preparing: 'badge-info',
     ready: 'badge-ok',
   };
+  const isMostrador = order.order_type === 'mostrador';
 
   el.orderDetailTitle.textContent = `Pedido #${order.order_number}`;
   const itemsHtml = order.items
@@ -624,17 +671,29 @@ function openOrderDetail(orderId) {
         it.variant_name === 'Única' || it.variant_name === 'Combo completo'
           ? ''
           : ` (${escapeHtml(it.variant_name)})`;
+      const isDone = Boolean(it.item_delivered);
+      const strikeStyle = isDone ? 'text-decoration:line-through;opacity:0.55;' : '';
+      const checkControl = isMostrador
+        ? `<input type="checkbox" class="detail-item-delivered-chk" data-order-id="${order.id}" data-item-id="${it.id}" ${isDone ? 'checked' : ''} style="width:18px;height:18px;cursor:pointer;" />`
+        : '';
       return `
         <div style="padding:8px 0;border-bottom:1px dashed var(--border);">
-          <div style="display:flex;justify-content:space-between;gap:8px;">
-            <strong>${it.quantity}x ${escapeHtml(it.product_name)}${varTxt}</strong>
-            <strong>${formatMoney(it.subtotal)}</strong>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:${isMostrador ? 'pointer' : 'default'};flex:1;${strikeStyle}">
+              ${checkControl}
+              <span><strong>${it.quantity}x ${escapeHtml(it.product_name)}${varTxt}</strong></span>
+            </label>
+            <strong style="${strikeStyle}">${formatMoney(it.subtotal)}</strong>
           </div>
-          ${it.notes ? `<div class="cart-item-note" style="margin-top:4px;">${escapeHtml(it.notes)}</div>` : ''}
+          ${it.notes ? `<div class="cart-item-note" style="margin-top:4px;${strikeStyle}">${escapeHtml(it.notes)}</div>` : ''}
         </div>
       `;
     })
     .join('');
+
+  const mostradorHint = isMostrador
+    ? '<div style="font-size:0.82rem;color:var(--muted);margin-bottom:8px;">Marcá cada producto a medida que se entrega a la mesa:</div>'
+    : '';
 
   el.orderDetailBody.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
@@ -648,6 +707,8 @@ function openOrderDetail(orderId) {
         ${STATUS_LABELS[order.kitchen_status] || order.kitchen_status}
       </span>
     </div>
+
+    ${mostradorHint}
 
     <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:4px 12px;margin-bottom:10px;">
       ${itemsHtml}
@@ -908,11 +969,34 @@ el.variantModalBody.addEventListener('click', (ev) => {
   });
 
   const combinedNotes = [itemNotes, ...mergedExtraNotes].filter(Boolean).join(' | ');
-  addToCart(btn.dataset.pickProd, btn.dataset.pickVar, {
-    notes: combinedNotes,
-    extraPrice: mergedExtraPrice,
-    extraVariantIds: mergedExtraVariantIds,
-  });
+  if (btn.dataset.editingUid) {
+    const existingItem = state.cart.find((c) => c.uid === btn.dataset.editingUid);
+    if (existingItem) {
+      const product = state.products.find((p) => p.id === Number(btn.dataset.pickProd));
+      const variant = product?.variants.find((v) => v.id === Number(btn.dataset.pickVar));
+      if (variant) {
+        existingItem.variantId = variant.id;
+        existingItem.variantName = variant.name;
+        existingItem.basePrice = variant.price;
+      }
+      existingItem.extraPrice = mergedExtraPrice;
+      existingItem.price = Math.round((existingItem.basePrice + mergedExtraPrice) * 100) / 100;
+      existingItem.extraNotes = mergedExtraNotes.join(' | ');
+      existingItem.extraVariantIds = mergedExtraVariantIds;
+      existingItem.notes = [existingItem.extraNotes, existingItem.manualNotes]
+        .filter(Boolean)
+        .join(' | ');
+      renderCart();
+    }
+  } else {
+    addToCart(btn.dataset.pickProd, btn.dataset.pickVar, {
+      extraNotes: mergedExtraNotes.join(' | '),
+      manualNotes: itemNotes,
+      notes: combinedNotes,
+      extraPrice: mergedExtraPrice,
+      extraVariantIds: mergedExtraVariantIds,
+    });
+  }
 
   for (const ex of separateExtras) {
     addToCart(ex.prodId, ex.varId, ex.notes);
@@ -939,6 +1023,10 @@ el.cartItems.addEventListener('click', (ev) => {
     if (state.cart[idx].quantity <= 0) state.cart.splice(idx, 1);
   }
   if (action === 'remove') state.cart.splice(idx, 1);
+  if (action === 'fries-extras') {
+    openFriesModalForCartItem(uid);
+    return;
+  }
   if (action === 'note') {
     openNoteModal(uid);
     return;
@@ -1002,7 +1090,8 @@ document.getElementById('saveItemNote').addEventListener('click', () => {
     ).map((b) => b.dataset.noteLabel);
     const custom = el.customItemNote.value.trim();
     if (custom) selectedChips.push(custom);
-    item.notes = selectedChips.join(', ');
+    item.manualNotes = selectedChips.join(', ');
+    item.notes = [item.extraNotes, item.manualNotes].filter(Boolean).join(' | ');
     renderCart();
   }
   el.noteModal.classList.add('hidden');
@@ -1050,6 +1139,27 @@ el.liveOrdersRow.addEventListener('click', (ev) => {
 
 document.getElementById('closeOrderDetailModal').addEventListener('click', () => {
   el.orderDetailModal.classList.add('hidden');
+});
+
+el.orderDetailBody.addEventListener('change', async (ev) => {
+  const chk = ev.target.closest('.detail-item-delivered-chk');
+  if (!chk) return;
+  const orderId = chk.dataset.orderId;
+  const itemId = chk.dataset.itemId;
+  const delivered = chk.checked;
+  try {
+    const { order } = await api(`/api/orders/${orderId}/items/${itemId}/delivered`, {
+      method: 'PATCH',
+      body: { delivered },
+    });
+    const idx = state.liveOrders.findIndex((o) => o.id === order.id);
+    if (idx !== -1) state.liveOrders[idx] = order;
+    renderLiveOrders();
+    openOrderDetail(order.id);
+  } catch (err) {
+    chk.checked = !delivered;
+    showToast(err.message, true);
+  }
 });
 
 el.orderDetailBody.addEventListener('click', (ev) => {

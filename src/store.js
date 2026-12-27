@@ -4,6 +4,7 @@ import { seedInitialData } from './seed.js';
 const KITCHEN_TRANSITIONS = new Set(['pending', 'preparing', 'ready', 'delivered']);
 const PAYMENT_METHODS = new Set(['efectivo', 'transferencia', 'tarjeta', 'mixto']);
 const ORDER_TYPES = new Set(['mostrador', 'retiro']);
+const BEVERAGE_CATEGORIES = new Set(['gaseosas', 'cervezas', 'bebidas']);
 
 /**
  * Error de validación o regla de negocio con código HTTP asociado.
@@ -479,10 +480,18 @@ export function createStore(dbPath, options = {}) {
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderId));
     if (!order) return null;
     const items = db
-      .prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id')
+      .prepare(
+        `SELECT oi.*, COALESCE(c.name, '') AS category_name
+         FROM order_items oi
+         LEFT JOIN products p ON p.id = oi.product_id
+         LEFT JOIN categories c ON c.id = p.category_id
+         WHERE oi.order_id = ?
+         ORDER BY oi.id`
+      )
       .all(order.id)
       .map((item) => ({
         ...item,
+        item_delivered: Boolean(item.item_delivered),
         is_combo: Boolean(item.is_combo),
         combo_components: JSON.parse(item.combo_components_json || '[]'),
       }));
@@ -763,7 +772,14 @@ export function createStore(dbPath, options = {}) {
     const ids = orders.map((o) => o.id);
     const placeholders = ids.map(() => '?').join(',');
     const items = db
-      .prepare(`SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`)
+      .prepare(
+        `SELECT oi.*, COALESCE(c.name, '') AS category_name
+         FROM order_items oi
+         LEFT JOIN products p ON p.id = oi.product_id
+         LEFT JOIN categories c ON c.id = p.category_id
+         WHERE oi.order_id IN (${placeholders})
+         ORDER BY oi.id`
+      )
       .all(...ids);
 
     const itemsByOrder = new Map();
@@ -771,6 +787,7 @@ export function createStore(dbPath, options = {}) {
       if (!itemsByOrder.has(item.order_id)) itemsByOrder.set(item.order_id, []);
       itemsByOrder.get(item.order_id).push({
         ...item,
+        item_delivered: Boolean(item.item_delivered),
         is_combo: Boolean(item.is_combo),
         combo_components: JSON.parse(item.combo_components_json || '[]'),
       });
@@ -812,6 +829,21 @@ export function createStore(dbPath, options = {}) {
     params.push(id);
     db.prepare(`UPDATE orders SET ${fields.join(', ')} WHERE id = ?`).run(...params);
     return getOrderWithItems(id);
+  }
+
+  function toggleOrderItemDelivered(orderId, itemId, delivered) {
+    const oid = Number(orderId);
+    const iid = Number(itemId);
+    const existing = db.prepare('SELECT * FROM orders WHERE id = ?').get(oid);
+    if (!existing) throw new AppError('Pedido no encontrado.', 404);
+    const item = db
+      .prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ?')
+      .get(iid, oid);
+    if (!item) throw new AppError('Ítem del pedido no encontrado.', 404);
+
+    const nextVal = delivered ? 1 : 0;
+    db.prepare('UPDATE order_items SET item_delivered = ? WHERE id = ?').run(nextVal, iid);
+    return getOrderWithItems(oid);
   }
 
   function cancelOrder(orderId, reason = '') {
@@ -875,7 +907,14 @@ export function createStore(dbPath, options = {}) {
   }
 
   function getKitchenSummary() {
-    const activeOrders = listOrders({ activeKitchenOnly: true, limit: 100 });
+    const activeOrders = listOrders({ activeKitchenOnly: true, limit: 100 })
+      .map((order) => ({
+        ...order,
+        items: order.items.filter(
+          (item) => !BEVERAGE_CATEGORIES.has((item.category_name || '').toLowerCase())
+        ),
+      }))
+      .filter((order) => order.items.length > 0);
     const pendingItemsMap = new Map();
 
     for (const order of activeOrders) {
@@ -1151,6 +1190,7 @@ export function createStore(dbPath, options = {}) {
     listOrders,
     getOrder: getOrderWithItems,
     updateKitchenStatus,
+    toggleOrderItemDelivered,
     cancelOrder,
     getKitchenSummary,
     exportDailyCsv,

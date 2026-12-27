@@ -40,6 +40,20 @@ function ensureGroupedQuickNotes(db) {
   ).run();
 }
 
+function ensureNotesCleanup(db) {
+  const cleaned = db
+    .prepare("SELECT value FROM settings WHERE key = 'notes_cleanup_v1'")
+    .get();
+  if (cleaned?.value === '1') return;
+
+  db.prepare(
+    "UPDATE quick_notes SET active = 0 WHERE label IN ('Con salsa KyM', 'Sin salsa KyM', 'Condimentadas')"
+  ).run();
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES ('notes_cleanup_v1', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run();
+}
+
 /**
  * Carga el menú oficial de la roticería (Menú K&M), completamente editable desde Admin.
  * @param {import('node:sqlite').DatabaseSync} db
@@ -57,6 +71,7 @@ export function seedInitialData(db) {
     .get();
   if (menuVersionRow?.value === 'kym_v1') {
     ensureGroupedQuickNotes(db);
+    ensureNotesCleanup(db);
     return;
   }
 
@@ -414,8 +429,6 @@ export function seedInitialData(db) {
     );
     const notes = [
       'Sin sal',
-      'Con salsa KyM',
-      'Sin salsa KyM',
       'Sin cebolla',
       'Sin aderezos',
       'Aderezos aparte',
@@ -424,6 +437,7 @@ export function seedInitialData(db) {
     notes.forEach((label, idx) => insertNote.run(label, idx + 1));
 
     ensureGroupedQuickNotes(db);
+    ensureNotesCleanup(db);
 
     db.prepare(
       "INSERT INTO settings (key, value) VALUES ('menu_version', 'kym_v1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"

@@ -287,6 +287,18 @@ export function createAppServer(options = {}) {
       return sendJson(res, 200, { order });
     }
 
+    const itemDelivMatch = pathname.match(/^\/api\/orders\/(\d+)\/items\/(\d+)\/delivered$/);
+    if (method === 'PATCH' && itemDelivMatch) {
+      const body = await readJsonBody(req);
+      const order = store.toggleOrderItemDelivered(
+        Number(itemDelivMatch[1]),
+        Number(itemDelivMatch[2]),
+        Boolean(body.delivered)
+      );
+      broadcast('order:updated', { order });
+      return sendJson(res, 200, { order });
+    }
+
     const cancelMatch = pathname.match(/^\/api\/orders\/(\d+)\/cancel$/);
     if (method === 'POST' && cancelMatch) {
       const body = await readJsonBody(req);

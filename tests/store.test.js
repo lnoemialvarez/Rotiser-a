@@ -13,6 +13,11 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.ok(catalog.products.length >= 40);
     assert.ok(catalog.quickNotes.some((q) => q.note_group === 'aderezo' && q.label === 'Mayonesa'));
     assert.ok(catalog.quickNotes.some((q) => q.note_group === 'condimento' && q.label === 'Orégano'));
+    assert.ok(
+      !catalog.quickNotes.some((q) =>
+        ['Con salsa KyM', 'Sin salsa KyM', 'Condimentadas'].includes(q.label)
+      )
+    );
     const customAderezo = store.createQuickNote('Barbacoa', 'aderezo');
     assert.equal(customAderezo.note_group, 'aderezo');
 
@@ -96,10 +101,29 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.equal(order2.order_number, 2);
     assert.equal(order2.total, 9900 + 3000);
 
-    // Resumen de cocina consolidado
+    // Resumen de cocina consolidado: no debe incluir bebidas
     const kitchen = store.getKitchenSummary();
     assert.equal(kitchen.counts.pending, 2);
     assert.ok(kitchen.prepSummary.some((x) => x.label.includes('Hamburguesa KyM')));
+    assert.ok(!kitchen.prepSummary.some((x) => x.label.includes('Lata Quilmes')));
+    const kOrder2 = kitchen.orders.find((o) => o.id === order2.id);
+    assert.equal(kOrder2.items.length, 1);
+    assert.equal(kOrder2.items[0].product_name, 'Muzza');
+
+    // Pedido solo de bebidas no debe aparecer en Cocina
+    const drinkOnly = store.createOrder({
+      orderType: 'mostrador',
+      paymentMethod: 'efectivo',
+      items: [{ variantId: lataQuilmes.variants[0].id, quantity: 1 }],
+    });
+    const kitchenAfterDrink = store.getKitchenSummary();
+    assert.ok(!kitchenAfterDrink.orders.some((o) => o.id === drinkOnly.id));
+    store.cancelOrder(drinkOnly.id, 'Limpieza test');
+
+    // Marcar entrega parcial por ítem en pedido de mostrador
+    const toggled = store.toggleOrderItemDelivered(order1.id, order1.items[0].id, true);
+    assert.equal(toggled.items[0].item_delivered, true);
+    assert.equal(toggled.items[1].item_delivered, false);
 
     // Transiciones de estado en cocina
     const prepOrder = store.updateKitchenStatus(order1.id, 'preparing');
@@ -121,7 +145,7 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.equal(closed.summary.totalSales, 22700);
     assert.equal(closed.summary.expectedCash, 32700);
     assert.equal(closed.summary.difference, 0);
-    assert.equal(closed.summary.cancelledCount, 1);
+    assert.equal(closed.summary.cancelledCount, 2);
   } finally {
     store.close();
   }

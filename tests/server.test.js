@@ -202,6 +202,17 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
     assert.equal(orderRes.status, 201);
     assert.equal(orderRes.data.order.change_given, 4600);
 
+    // Marcar ítem como entregado en Mostrador
+    const itemId = orderRes.data.order.items[0].id;
+    const itemDelivRes = await requestJson(
+      baseUrl,
+      'PATCH',
+      `/api/orders/${orderRes.data.order.id}/items/${itemId}/delivered`,
+      { delivered: true }
+    );
+    assert.equal(itemDelivRes.status, 200);
+    assert.equal(itemDelivRes.data.order.items[0].item_delivered, true);
+
     const closeRes = await requestJson(baseUrl, 'POST', '/api/cash/close', {
       countedCash: 15400,
     });

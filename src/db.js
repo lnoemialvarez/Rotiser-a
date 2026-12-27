@@ -121,6 +121,7 @@ export function openDatabase(dbPath) {
       subtotal REAL NOT NULL,
       stock_multiplier REAL NOT NULL DEFAULT 1,
       notes TEXT NOT NULL DEFAULT '',
+      item_delivered INTEGER NOT NULL DEFAULT 0,
       is_combo INTEGER NOT NULL DEFAULT 0,
       combo_components_json TEXT NOT NULL DEFAULT '[]'
     );
@@ -144,6 +145,11 @@ export function openDatabase(dbPath) {
   const noteCols = db.prepare('PRAGMA table_info(quick_notes)').all();
   if (!noteCols.some((c) => c.name === 'note_group')) {
     db.exec("ALTER TABLE quick_notes ADD COLUMN note_group TEXT NOT NULL DEFAULT 'general'");
+  }
+
+  const orderItemCols = db.prepare('PRAGMA table_info(order_items)').all();
+  if (!orderItemCols.some((c) => c.name === 'item_delivered')) {
+    db.exec('ALTER TABLE order_items ADD COLUMN item_delivered INTEGER NOT NULL DEFAULT 0');
   }
 
   return db;
