@@ -92,10 +92,17 @@ function renderPrepSummary() {
     .join('');
 }
 
+const KITCHEN_STATUS_ORDER = { pending: 0, preparing: 1, ready: 2 };
+
 function renderOrders() {
-  const visible = state.orders.filter(
-    (o) => state.filter === 'all' || o.kitchen_status === state.filter
-  );
+  const visible = state.orders
+    .filter((o) => state.filter === 'all' || o.kitchen_status === state.filter)
+    .slice()
+    .sort(
+      (a, b) =>
+        (KITCHEN_STATUS_ORDER[a.kitchen_status] ?? 9) -
+          (KITCHEN_STATUS_ORDER[b.kitchen_status] ?? 9) || a.id - b.id
+    );
 
   if (visible.length === 0) {
     el.kdsGrid.innerHTML =
