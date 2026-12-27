@@ -29,6 +29,12 @@ const state = {
 };
 
 const el = {
+  pinGate: document.getElementById('pinGate'),
+  adminMain: document.getElementById('adminMain'),
+  btnAdminLock: document.getElementById('btnAdminLock'),
+  pinForm: document.getElementById('pinForm'),
+  pinInput: document.getElementById('pinInput'),
+  pinKeypad: document.getElementById('pinKeypad'),
   cashDateFilter: document.getElementById('cashDateFilter'),
   cashKpis: document.getElementById('cashKpis'),
   paymentBreakdown: document.getElementById('paymentBreakdown'),
@@ -52,6 +58,10 @@ const el = {
   prodName: document.getElementById('prodName'),
   prodCategory: document.getElementById('prodCategory'),
   prodDesc: document.getElementById('prodDesc'),
+  prodImgPreview: document.getElementById('prodImgPreview'),
+  prodImageFile: document.getElementById('prodImageFile'),
+  prodImagePreset: document.getElementById('prodImagePreset'),
+  prodImageUrl: document.getElementById('prodImageUrl'),
   prodUnit: document.getElementById('prodUnit'),
   prodLowThreshold: document.getElementById('prodLowThreshold'),
   prodInitialStock: document.getElementById('prodInitialStock'),
@@ -382,7 +392,15 @@ async function loadMenuView() {
           : 'Sin control de stock';
       return `
         <tr>
-          <td><strong>${escapeHtml(p.name)}</strong><div style="font-size:0.8rem;color:var(--muted);">${escapeHtml(p.description)}</div></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="${escapeHtml(p.image_url || '/assets/hamburguesa.svg')}" alt="" class="admin-thumb" />
+              <div>
+                <strong>${escapeHtml(p.name)}</strong>
+                <div style="font-size:0.8rem;color:var(--muted);">${escapeHtml(p.description)}</div>
+              </div>
+            </div>
+          </td>
           <td>${escapeHtml(p.category_name)}</td>
           <td style="font-size:0.86rem;">${varTxt}</td>
           <td>${typeTxt}</td>
@@ -459,6 +477,12 @@ function openProductModal(product = null) {
     el.prodName.value = product.name;
     el.prodCategory.value = product.category_id;
     el.prodDesc.value = product.description || '';
+    el.prodImageUrl.value = product.image_url || '';
+    el.prodImgPreview.src = product.image_url || '/assets/hamburguesa.svg';
+    el.prodImagePreset.value = (product.image_url || '').startsWith('/assets/')
+      ? product.image_url
+      : '';
+    el.prodImageFile.value = '';
     el.prodUnit.value = product.unit_label || 'unidad';
     el.prodLowThreshold.value = product.low_stock_threshold ?? 3;
     el.prodInitialStockWrap.style.display = 'none';
@@ -471,6 +495,10 @@ function openProductModal(product = null) {
     el.prodId.value = '';
     el.prodName.value = '';
     el.prodDesc.value = '';
+    el.prodImageUrl.value = '/assets/hamburguesa.svg';
+    el.prodImgPreview.src = '/assets/hamburguesa.svg';
+    el.prodImagePreset.value = '/assets/hamburguesa.svg';
+    el.prodImageFile.value = '';
     el.prodUnit.value = 'unidad';
     el.prodLowThreshold.value = 3;
     el.prodInitialStock.value = 0;
@@ -619,6 +647,7 @@ el.productForm.addEventListener('submit', async (ev) => {
     name: el.prodName.value.trim(),
     categoryId: Number(el.prodCategory.value),
     description: el.prodDesc.value.trim(),
+    imageUrl: el.prodImageUrl.value.trim(),
     unitLabel: el.prodUnit.value.trim(),
     lowStockThreshold: Number(el.prodLowThreshold.value || 0),
     stockQty: Number(el.prodInitialStock.value || 0),
@@ -698,23 +727,119 @@ document.getElementById('btnPrintTicket').addEventListener('click', () => window
 
 setupWifiModal();
 
+el.prodImagePreset.addEventListener('change', () => {
+  if (el.prodImagePreset.value) {
+    el.prodImageUrl.value = el.prodImagePreset.value;
+    el.prodImgPreview.src = el.prodImagePreset.value;
+  }
+});
+
+el.prodImageFile.addEventListener('change', () => {
+  const file = el.prodImageFile.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const res = await api('/api/upload-image', {
+        method: 'POST',
+        body: { dataUrl: reader.result, filename: file.name },
+      });
+      el.prodImageUrl.value = res.imageUrl;
+      el.prodImgPreview.src = res.imageUrl;
+      el.prodImagePreset.value = '';
+      showToast('Imagen subida correctamente');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById('changePinForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const currentPin = document.getElementById('currentPinInput').value.trim();
+  const newPin = document.getElementById('newPinInput').value.trim();
+  try {
+    await api('/api/admin/change-pin', {
+      method: 'POST',
+      body: { currentPin, newPin },
+    });
+    document.getElementById('currentPinInput').value = '';
+    document.getElementById('newPinInput').value = '';
+    showToast('PIN de Administrador actualizado');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+function unlockAdmin() {
+  sessionStorage.setItem('roticeria_admin_ok', '1');
+  el.pinGate.classList.add('hidden');
+  el.adminMain.classList.remove('hidden');
+  el.btnAdminLock.classList.remove('hidden');
+  loadCashSummary().catch((err) => showToast(err.message, true));
+}
+
+function lockAdmin() {
+  sessionStorage.removeItem('roticeria_admin_ok');
+  el.pinInput.value = '';
+  el.adminMain.classList.add('hidden');
+  el.btnAdminLock.classList.add('hidden');
+  el.pinGate.classList.remove('hidden');
+}
+
+el.pinKeypad.addEventListener('click', (ev) => {
+  const key = ev.target.closest('.pin-key');
+  if (!key) return;
+  if (key.dataset.digit !== undefined && el.pinInput.value.length < 8) {
+    el.pinInput.value += key.dataset.digit;
+  } else if (key.dataset.action === 'clear') {
+    el.pinInput.value = '';
+  } else if (key.dataset.action === 'back') {
+    el.pinInput.value = el.pinInput.value.slice(0, -1);
+  }
+});
+
+el.pinForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await api('/api/admin/verify-pin', {
+      method: 'POST',
+      body: { pin: el.pinInput.value.trim() },
+    });
+    unlockAdmin();
+  } catch (err) {
+    showToast(err.message, true);
+    el.pinInput.value = '';
+    el.pinInput.focus();
+  }
+});
+
+el.btnAdminLock.addEventListener('click', lockAdmin);
+
 connectSse({
   'order:created': () => {
+    if (sessionStorage.getItem('roticeria_admin_ok') !== '1') return;
     if (state.activeTab === 'cash') loadCashSummary();
     if (state.activeTab === 'history') loadHistory();
     if (state.activeTab === 'stock') loadStockView();
   },
   'order:cancelled': () => {
+    if (sessionStorage.getItem('roticeria_admin_ok') !== '1') return;
     if (state.activeTab === 'cash') loadCashSummary();
     if (state.activeTab === 'history') loadHistory();
     if (state.activeTab === 'stock') loadStockView();
   },
   'cash:updated': () => {
+    if (sessionStorage.getItem('roticeria_admin_ok') !== '1') return;
     if (state.activeTab === 'cash') loadCashSummary();
   },
   'stock:updated': () => {
+    if (sessionStorage.getItem('roticeria_admin_ok') !== '1') return;
     if (state.activeTab === 'stock') loadStockView();
   },
 });
 
-loadCashSummary().catch((err) => showToast(err.message, true));
+if (sessionStorage.getItem('roticeria_admin_ok') === '1') {
+  unlockAdmin();
+}

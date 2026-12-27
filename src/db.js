@@ -36,9 +36,15 @@ export function openDatabase(dbPath) {
       stock_qty REAL NOT NULL DEFAULT 0,
       low_stock_threshold REAL NOT NULL DEFAULT 3,
       unit_label TEXT NOT NULL DEFAULT 'unidad',
+      image_url TEXT NOT NULL DEFAULT '',
       is_combo INTEGER NOT NULL DEFAULT 0,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS product_variants (
@@ -128,6 +134,11 @@ export function openDatabase(dbPath) {
       created_at TEXT NOT NULL
     );
   `);
+
+  const productCols = db.prepare('PRAGMA table_info(products)').all();
+  if (!productCols.some((c) => c.name === 'image_url')) {
+    db.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+  }
 
   return db;
 }
