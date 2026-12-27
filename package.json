@@ -1,0 +1,14 @@
+{
+  "name": "roticeria-app",
+  "version": "1.0.0",
+  "description": "Sistema web local de ventas, stock por turno y pantalla de cocina (KDS) para roticería",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
