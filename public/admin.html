@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stock, Cierre y Menú — Roticería</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">GESTIÓN</span>
+      <span>Stock, Cierre de Caja y Menú</span>
+    </div>
+    <nav class="nav-links">
+      <a href="/" class="nav-link">Caja</a>
+      <a href="/cocina.html" class="nav-link">Cocina (KDS)</a>
+      <a href="/admin.html" class="nav-link active">Stock, Cierre y Menú</a>
+    </nav>
+    <div class="topbar-right">
+      <button id="btnWifiModal" class="btn btn-ghost btn-sm" type="button">Conectar Cocina (WiFi)</button>
+      <div id="sseStatus" class="sse-pill">
+        <span class="sse-dot"></span>
+        <span class="sse-text">En vivo</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin-wrap">
+    <div class="tabs-bar" id="adminTabs">
+      <button type="button" class="tab-btn active" data-tab="cash">Cierre de Caja y Ventas</button>
+      <button type="button" class="tab-btn" data-tab="stock">Stock del Turno</button>
+      <button type="button" class="tab-btn" data-tab="history">Historial de Pedidos</button>
+      <button type="button" class="tab-btn" data-tab="menu">Menú, Combos y Notas</button>
+    </div>
+
+    <!-- TAB 1: CAJA Y CIERRE -->
+    <section id="tab-cash" class="tab-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label for="cashDateFilter" style="font-weight:700;">Ver fecha:</label>
+          <input id="cashDateFilter" class="input" type="date" style="width:auto;" />
+          <button id="btnCashCurrentSession" class="btn btn-secondary btn-sm" type="button">Ver turno actual</button>
+        </div>
+        <button id="btnExportCsv" class="btn btn-secondary" type="button">Exportar ventas a CSV (Excel)</button>
+      </div>
+
+      <div id="cashKpis" class="kpi-grid"></div>
+
+      <div class="admin-two-col" style="margin-top:16px;">
+        <div class="card panel-pad">
+          <h3 style="margin-top:0;">Desglose por medio de pago y Arqueo</h3>
+          <div id="paymentBreakdown"></div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+          <div id="cashSessionControl"></div>
+        </div>
+
+        <div class="card panel-pad">
+          <h3 style="margin-top:0;">Productos más vendidos</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Producto</th>
+                  <th>Cantidad</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody id="topProductsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel-pad" style="margin-top:16px;">
+        <h3 style="margin-top:0;">Turnos / Cierres recientes</h3>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Turno</th>
+                <th>Apertura</th>
+                <th>Cierre</th>
+                <th>Inicial</th>
+                <th>Esperado</th>
+                <th>Contado</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: STOCK DEL TURNO -->
+    <section id="tab-stock" class="tab-panel hidden">
+      <div class="card panel-pad">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+          <div>
+            <h3 style="margin:0;">Stock disponible del turno</h3>
+            <div style="font-size:0.86rem;color:var(--muted);">Cargá las unidades disponibles al arrancar o sumá tandas nuevas con +5 / +10.</div>
+          </div>
+          <button id="btnSaveBulkStock" class="btn btn-primary" type="button">Guardar cambios de stock</button>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th>Categoría</th>
+                <th>Stock actual</th>
+                <th>Nuevo stock</th>
+                <th>Reposición rápida</th>
+              </tr>
+            </thead>
+            <tbody id="stockTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card panel-pad" style="margin-top:16px;">
+        <h3 style="margin-top:0;">Últimos movimientos de stock</h3>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Hora</th>
+                <th>Producto</th>
+                <th>Movimiento</th>
+                <th>Motivo</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody id="stockMovementsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HISTORIAL DE PEDIDOS -->
+    <section id="tab-history" class="tab-panel hidden">
+      <div class="card panel-pad">
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div>
+            <label class="field-label">Fecha</label>
+            <input id="histDate" class="input" type="date" />
+          </div>
+          <div>
+            <label class="field-label">Estado</label>
+            <select id="histStatus" class="select">
+              <option value="all">Todos</option>
+              <option value="pending">Pendiente</option>
+              <option value="preparing">En preparación</option>
+              <option value="ready">Listo</option>
+              <option value="delivered">Entregado</option>
+              <option value="cancelled">Anulado</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Medio de pago</label>
+            <select id="histPayment" class="select">
+              <option value="all">Todos</option>
+              <option value="efectivo">Efectivo</option>
+              <option value="transferencia">Transferencia</option>
+              <option value="tarjeta">Tarjeta</option>
+              <option value="mixto">Mixto</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Buscar (# o cliente)</label>
+            <input id="histSearch" class="input" type="search" placeholder="Ej. 12 o Martín" />
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Hora</th>
+                <th>Cliente / Tipo</th>
+                <th>Detalle</th>
+                <th>Pago</th>
+                <th>Total</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MENU Y CATALOGO -->
+    <section id="tab-menu" class="tab-panel hidden">
+      <div class="admin-two-col">
+        <div class="card panel-pad" style="grid-column:1/-1;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+            <h3 style="margin:0;">Productos y Combos del Menú</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btnNewCategory" class="btn btn-secondary" type="button">+ Nueva categoría</button>
+              <button id="btnNewProduct" class="btn btn-primary" type="button">+ Nuevo producto / combo</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Producto</th>
+                  <th>Categoría</th>
+                  <th>Variantes y Precios</th>
+                  <th>Stock / Tipo</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="menuTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card panel-pad">
+          <h3 style="margin-top:0;">Aclaraciones rápidas para cocina</h3>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <input id="newQuickNoteInput" class="input" type="text" placeholder="Ej. Doble queso, Sin pimienta..." />
+            <button id="btnAddQuickNote" class="btn btn-primary" type="button">Agregar</button>
+          </div>
+          <div id="quickNotesAdminList" class="quick-note-chips"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Producto / Combo -->
+  <div id="productModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:650px;">
+      <div class="modal-header">
+        <h3 id="productModalTitle" style="margin:0;">Nuevo producto</h3>
+        <button id="closeProductModal" class="btn btn-secondary btn-sm" type="button">Cerrar</button>
+      </div>
+      <form id="productForm" style="display:flex;flex-direction:column;gap:10px;">
+        <input type="hidden" id="prodId" />
+        <div class="form-grid">
+          <div>
+            <label class="field-label">Nombre *</label>
+            <input id="prodName" class="input" required />
+          </div>
+          <div>
+            <label class="field-label">Categoría *</label>
+            <select id="prodCategory" class="select" required></select>
+          </div>
+        </div>
+
+        <div>
+          <label class="field-label">Descripción corta</label>
+          <input id="prodDesc" class="input" placeholder="Ej. Al horno con condimento" />
+        </div>
+
+        <div class="form-grid">
+          <div>
+            <label class="field-label">Unidad de stock</label>
+            <input id="prodUnit" class="input" value="unidad" placeholder="ej. pollo, porción, unidad" />
+          </div>
+          <div>
+            <label class="field-label">Alerta stock bajo</label>
+            <input id="prodLowThreshold" class="input" type="number" step="0.5" min="0" value="3" />
+          </div>
+          <div id="prodInitialStockWrap">
+            <label class="field-label">Stock inicial</label>
+            <input id="prodInitialStock" class="input" type="number" step="0.5" min="0" value="0" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:18px;flex-wrap:wrap;padding:4px 0;">
+          <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+            <input id="prodIsCombo" type="checkbox" />
+            Es un Combo (descuenta stock de otros productos)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+            <input id="prodTrackStock" type="checkbox" checked />
+            Controlar stock
+          </label>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>Variantes y Precios</strong>
+            <button id="btnAddVariantRow" class="btn btn-secondary btn-sm" type="button">+ Variante</button>
+          </div>
+          <div id="variantsContainer"></div>
+        </div>
+
+        <div id="comboSection" style="display:none;border-top:1px solid var(--border);padding-top:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>Productos que incluye el Combo</strong>
+            <button id="btnAddComboRow" class="btn btn-secondary btn-sm" type="button">+ Componente</button>
+          </div>
+          <div id="comboItemsContainer"></div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="submit" class="btn btn-primary">Guardar producto</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Ticket -->
+  <div id="ticketModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 style="margin:0;">Comanda / Comprobante</h3>
+        <button id="closeTicketModal" class="btn btn-secondary btn-sm" type="button">Cerrar</button>
+      </div>
+      <div id="ticketPreview" class="ticket-preview print-area"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button id="btnPrintTicket" class="btn btn-primary" type="button">Imprimir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Conectar Cocina WiFi -->
+  <div id="wifiModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 style="margin:0;">Conectar dispositivos en red WiFi</h3>
+        <button id="closeWifiModal" class="btn btn-secondary btn-sm" type="button">Cerrar</button>
+      </div>
+      <div id="wifiUrlsBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>
