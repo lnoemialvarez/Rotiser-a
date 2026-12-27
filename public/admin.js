@@ -9,6 +9,7 @@ import {
   showToast,
   connectSse,
   setupWifiModal,
+  applyRoleNavigation,
   buildTicketText,
 } from '/common.js';
 
@@ -379,6 +380,7 @@ async function loadMenuView() {
   if (comandaToggle && catalog.settings) {
     comandaToggle.checked = Boolean(catalog.settings.comandaEnabled);
   }
+  loadAccessLinksBox();
 
   el.menuTableBody.innerHTML = catalog.products
     .map((p) => {
@@ -793,18 +795,69 @@ document.getElementById('toggleComandaEnabled')?.addEventListener('change', asyn
   }
 });
 
+async function loadAccessLinksBox() {
+  const box = document.getElementById('adminAccessLinksBox');
+  if (!box) return;
+  try {
+    const info = await api('/api/admin/access-links');
+    const renderLinkRow = (label, url) => `
+      <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);">
+        <div style="font-size:0.78rem;color:var(--muted);font-weight:700;">${escapeHtml(label)}</div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
+          <input class="input" type="text" readonly value="${escapeHtml(url)}" style="font-size:0.84rem;padding:5px 8px;" />
+          <button type="button" class="btn btn-secondary btn-sm copy-link-btn" data-copy-url="${escapeHtml(url)}">Copiar</button>
+        </div>
+      </div>`;
+
+    box.innerHTML = `
+      ${(info.cajaLinks || []).map((u) => renderLinkRow('Link exclusivo CAJA', u)).join('')}
+      ${(info.cocinaLinks || []).map((u) => renderLinkRow('Link exclusivo COCINA', u)).join('')}
+      <div style="font-size:0.8rem;color:var(--muted);">
+        PINs actuales — Caja: <strong>${escapeHtml(info.pins?.cajaPin || '1111')}</strong> · Cocina: <strong>${escapeHtml(info.pins?.cocinaPin || '2222')}</strong>
+      </div>
+      <div>
+        <button id="btnRotateLinks" type="button" class="btn btn-secondary btn-sm">Regenerar links (desconecta sesiones anteriores)</button>
+      </div>
+    `;
+  } catch (err) {
+    box.innerHTML = `<div style="color:var(--danger);">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+document.getElementById('adminAccessLinksBox')?.addEventListener('click', async (ev) => {
+  const copyBtn = ev.target.closest('.copy-link-btn');
+  if (copyBtn) {
+    try {
+      await navigator.clipboard.writeText(copyBtn.dataset.copyUrl);
+      showToast('Link copiado al portapapeles');
+    } catch {
+      showToast('Copiá el link manualmente desde el recuadro', true);
+    }
+    return;
+  }
+  if (ev.target.closest('#btnRotateLinks')) {
+    try {
+      await api('/api/admin/rotate-links', { method: 'POST' });
+      showToast('Links regenerados. Se cerraron sesiones previas de Caja y Cocina.');
+      loadAccessLinksBox();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+});
+
 document.getElementById('changePinForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
-  const currentPin = document.getElementById('currentPinInput').value.trim();
+  const role = document.getElementById('pinRoleSelect').value;
   const newPin = document.getElementById('newPinInput').value.trim();
   try {
-    await api('/api/admin/change-pin', {
+    await api('/api/admin/change-role-pin', {
       method: 'POST',
-      body: { currentPin, newPin },
+      body: { role, newPin },
     });
-    document.getElementById('currentPinInput').value = '';
     document.getElementById('newPinInput').value = '';
-    showToast('PIN de Administrador actualizado');
+    showToast(`PIN de ${role} actualizado`);
+    loadAccessLinksBox();
   } catch (err) {
     showToast(err.message, true);
   }
@@ -814,16 +867,14 @@ function unlockAdmin() {
   sessionStorage.setItem('roticeria_admin_ok', '1');
   el.pinGate.classList.add('hidden');
   el.adminMain.classList.remove('hidden');
-  el.btnAdminLock.classList.remove('hidden');
+  el.btnAdminLock.classList.add('hidden');
   loadCashSummary().catch((err) => showToast(err.message, true));
 }
 
-function lockAdmin() {
+async function lockAdmin() {
   sessionStorage.removeItem('roticeria_admin_ok');
-  el.pinInput.value = '';
-  el.adminMain.classList.add('hidden');
-  el.btnAdminLock.classList.add('hidden');
-  el.pinGate.classList.remove('hidden');
+  await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  window.location.href = '/login.html';
 }
 
 el.pinKeypad.addEventListener('click', (ev) => {
@@ -878,6 +929,8 @@ connectSse({
   },
 });
 
-if (sessionStorage.getItem('roticeria_admin_ok') === '1') {
-  unlockAdmin();
-}
+applyRoleNavigation().then((role) => {
+  if (role === 'admin') {
+    unlockAdmin();
+  }
+});

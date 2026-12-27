@@ -6,6 +6,7 @@ import {
   STATUS_LABELS,
   showToast,
   connectSse,
+  applyRoleNavigation,
 } from '/common.js';
 
 const state = {
@@ -263,6 +264,8 @@ connectSse({
   'order:updated': () => refreshKitchen().catch(() => {}),
   'order:cancelled': () => refreshKitchen().catch(() => {}),
 });
+
+applyRoleNavigation();
 
 // Actualiza los contadores de minutos cada 30 segundos
 setInterval(() => renderOrders(), 30000);

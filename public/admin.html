@@ -291,17 +291,26 @@
             </div>
           </div>
 
-          <h4 style="margin:0 0 8px;">PIN de Administrador</h4>
+          <h4 style="margin:0 0 8px;">Links exclusivos por dispositivo (sin ver otros módulos)</h4>
+          <div id="adminAccessLinksBox" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+            <div style="font-size:0.85rem;color:var(--muted);">Cargando links exclusivos...</div>
+          </div>
+
+          <h4 style="margin:0 0 8px;">Cambiar PIN por perfil</h4>
           <form id="changePinForm" style="display:flex;flex-direction:column;gap:8px;">
             <div>
-              <label class="field-label">PIN actual</label>
-              <input id="currentPinInput" class="input" type="password" inputmode="numeric" required />
+              <label class="field-label">Perfil</label>
+              <select id="pinRoleSelect" class="select">
+                <option value="admin">Administrador (ve todo)</option>
+                <option value="caja">Caja (solo Caja)</option>
+                <option value="cocina">Cocina (solo Cocina)</option>
+              </select>
             </div>
             <div>
               <label class="field-label">Nuevo PIN (4 a 8 dígitos)</label>
               <input id="newPinInput" class="input" type="password" inputmode="numeric" pattern="\d{4,8}" required />
             </div>
-            <button type="submit" class="btn btn-secondary">Cambiar PIN Admin</button>
+            <button type="submit" class="btn btn-secondary">Guardar nuevo PIN</button>
           </form>
         </div>
       </div>

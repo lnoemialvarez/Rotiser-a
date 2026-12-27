@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ingresar — Roticería K&amp;M</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .role-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 14px 0 6px;
+    }
+    .role-tab {
+      padding: 10px 6px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border);
+      background: var(--surface-alt);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .role-tab.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">K&amp;M</span>
+      <span>Sistema de Roticería</span>
+    </div>
+  </header>
+
+  <section class="pin-gate-wrap">
+    <div class="card pin-card" style="max-width:390px;">
+      <h2 style="margin:0 0 6px;">Seleccioná tu perfil</h2>
+      <p style="margin:0;color:var(--muted);font-size:0.9rem;">
+        Cada perfil solo puede acceder a su propia pantalla (Admin accede a todo).
+      </p>
+
+      <div class="role-tabs" id="roleTabs">
+        <button type="button" class="role-tab active" data-role="caja">Caja</button>
+        <button type="button" class="role-tab" data-role="cocina">Cocina</button>
+        <button type="button" class="role-tab" data-role="admin">Admin</button>
+      </div>
+
+      <form id="loginForm">
+        <input
+          id="loginPinInput"
+          class="input pin-display"
+          type="password"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="••••"
+          autocomplete="off"
+          required
+        />
+        <div class="pin-keypad" id="loginKeypad">
+          <button type="button" class="pin-key" data-digit="1">1</button>
+          <button type="button" class="pin-key" data-digit="2">2</button>
+          <button type="button" class="pin-key" data-digit="3">3</button>
+          <button type="button" class="pin-key" data-digit="4">4</button>
+          <button type="button" class="pin-key" data-digit="5">5</button>
+          <button type="button" class="pin-key" data-digit="6">6</button>
+          <button type="button" class="pin-key" data-digit="7">7</button>
+          <button type="button" class="pin-key" data-digit="8">8</button>
+          <button type="button" class="pin-key" data-digit="9">9</button>
+          <button type="button" class="pin-key" data-action="clear">C</button>
+          <button type="button" class="pin-key" data-digit="0">0</button>
+          <button type="button" class="pin-key" data-action="back">⌫</button>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Ingresar</button>
+      </form>
+
+      <div id="loginErrorMsg" style="margin-top:10px;color:var(--danger);font-weight:700;font-size:0.88rem;"></div>
+
+      <div style="margin-top:12px;font-size:0.8rem;color:var(--muted);line-height:1.45;">
+        PINs iniciales: <strong>Caja 1111</strong> · <strong>Cocina 2222</strong> · <strong>Admin 1234</strong><br/>
+        También podés abrir directo el link exclusivo de Caja o Cocina desde Admin.
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/login.js"></script>
+</body>
+</html>

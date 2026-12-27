@@ -61,9 +61,58 @@ export async function api(path, options = {}) {
     data = { error: text };
   }
   if (!res.ok) {
+    if (res.status === 401 && !window.location.pathname.endsWith('/login.html')) {
+      window.location.href = '/login.html';
+    }
     throw new Error(data.error || `Error HTTP ${res.status}`);
   }
   return data;
+}
+
+export async function applyRoleNavigation() {
+  try {
+    const me = await api('/api/auth/me');
+    if (!me.authenticated) {
+      if (!window.location.pathname.endsWith('/login.html')) {
+        window.location.href = '/login.html';
+      }
+      return null;
+    }
+
+    const role = me.role;
+    const linkCaja = document.querySelector('.nav-link[href="/"]');
+    const linkCocina = document.querySelector('.nav-link[href="/cocina.html"]');
+    const linkAdmin = document.querySelector('.nav-link[href="/admin.html"]');
+    const btnWifi = document.getElementById('btnWifiModal');
+
+    if (role === 'caja') {
+      if (linkCocina) linkCocina.style.display = 'none';
+      if (linkAdmin) linkAdmin.style.display = 'none';
+      if (btnWifi) btnWifi.style.display = 'none';
+    } else if (role === 'cocina') {
+      if (linkCaja) linkCaja.style.display = 'none';
+      if (linkAdmin) linkAdmin.style.display = 'none';
+      if (btnWifi) btnWifi.style.display = 'none';
+    }
+
+    const topbarRight = document.querySelector('.topbar-right');
+    if (topbarRight && !document.getElementById('btnRoleLogout')) {
+      const logoutBtn = document.createElement('button');
+      logoutBtn.id = 'btnRoleLogout';
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn btn-ghost btn-sm';
+      logoutBtn.textContent = 'Salir';
+      logoutBtn.addEventListener('click', async () => {
+        await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+        window.location.href = '/login.html';
+      });
+      topbarRight.appendChild(logoutBtn);
+    }
+
+    return role;
+  } catch {
+    return null;
+  }
 }
 
 let toastTimer = null;
@@ -131,33 +180,32 @@ export function setupWifiModal() {
     backdrop.classList.remove('hidden');
     body.innerHTML = '<p>Buscando direcciones de red...</p>';
     try {
-      const info = await api('/api/info');
-      const lanLinks = info.kitchenUrls.length
-        ? info.kitchenUrls
-            .map(
-              (u) => `
-              <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--surface-alt);">
-                <div style="font-size:0.8rem;color:var(--muted);">Pantalla de Cocina (tablet / celular en el mismo WiFi):</div>
-                <strong style="font-size:1rem;word-break:break-all;">${escapeHtml(u)}</strong>
-              </div>`
-            )
-            .join('')
-        : `<p>No se detectó IP de red WiFi. En esta PC podés abrir <strong>${escapeHtml(info.localUrl)}/cocina.html</strong>.</p>`;
+      const info = await api('/api/admin/access-links');
+      const cocinaHtml = (info.cocinaLinks || [])
+        .map(
+          (u) => `
+          <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--surface-alt);">
+            <div style="font-size:0.8rem;color:var(--muted);">Link exclusivo COCINA (no puede ver Caja ni Admin):</div>
+            <strong style="font-size:0.95rem;word-break:break-all;">${escapeHtml(u)}</strong>
+          </div>`
+        )
+        .join('');
 
-      const cajaLinks = info.lanUrls.length
-        ? info.lanUrls
-            .map((u) => `<div><code>${escapeHtml(u)}</code></div>`)
-            .join('')
-        : `<div><code>${escapeHtml(info.localUrl)}</code></div>`;
+      const cajaHtml = (info.cajaLinks || [])
+        .map(
+          (u) => `
+          <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--surface-alt);">
+            <div style="font-size:0.8rem;color:var(--muted);">Link exclusivo CAJA (no puede ver Cocina ni Admin):</div>
+            <strong style="font-size:0.95rem;word-break:break-all;">${escapeHtml(u)}</strong>
+          </div>`
+        )
+        .join('');
 
       body.innerHTML = `
-        ${lanLinks}
-        <div style="margin-top:10px;font-size:0.88rem;color:var(--muted);">
-          <strong>Acceso Caja desde otro dispositivo:</strong>
-          ${cajaLinks}
-        </div>
+        ${cocinaHtml}
+        ${cajaHtml}
         <p style="font-size:0.84rem;color:var(--muted);margin-top:10px;">
-          Si otro dispositivo no conecta, verificá que Windows Firewall permita el puerto ${escapeHtml(info.port)} en red privada.
+          Abrí cada link en el dispositivo correspondiente. Si no conecta, verificá que Windows Firewall permita el puerto ${escapeHtml(info.port)} en red privada.
         </p>
       `;
     } catch (err) {
