@@ -535,9 +535,10 @@ export function createStore(dbPath, options = {}) {
       let total = 0;
 
       const getVariant = db.prepare(`
-        SELECT v.*, p.name AS product_name, p.track_stock, p.is_combo
+        SELECT v.*, p.name AS product_name, p.track_stock, p.is_combo, c.name AS category_name
         FROM product_variants v
         JOIN products p ON p.id = v.product_id
+        JOIN categories c ON c.id = p.category_id
         WHERE v.id = ? AND v.active = 1 AND p.active = 1
       `);
       const getComboComponents = db.prepare(`
@@ -582,6 +583,7 @@ export function createStore(dbPath, options = {}) {
         resolvedItems.push({
           productId: variant.product_id,
           variantId: variant.id,
+          categoryName: variant.category_name || '',
           productName: variant.product_name,
           variantName: variant.name,
           quantity: qty,
@@ -594,6 +596,15 @@ export function createStore(dbPath, options = {}) {
           notes: String(line.notes || '').trim(),
         });
       }
+
+      const hasHelados = resolvedItems.some(
+        (it) => it.categoryName.trim().toLowerCase() === 'helados'
+      );
+      const allNonKitchen = resolvedItems.every((it) =>
+        NON_KITCHEN_CATEGORIES.has(it.categoryName.trim().toLowerCase())
+      );
+      const initialStatus = hasHelados && allNonKitchen ? 'delivered' : 'pending';
+      const deliveredAt = initialStatus === 'delivered' ? nowIso : null;
 
       total = Math.round(total * 100) / 100;
 
@@ -646,8 +657,8 @@ export function createStore(dbPath, options = {}) {
           `INSERT INTO orders (
             order_number, business_date, cash_session_id, customer_name, order_type,
             payment_method, payment_details_json, cash_received, change_given, total,
-            notes, kitchen_status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+            notes, kitchen_status, created_at, delivered_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           orderNumber,
@@ -661,7 +672,9 @@ export function createStore(dbPath, options = {}) {
           changeGiven,
           total,
           String(payload.notes || '').trim(),
-          nowIso
+          initialStatus,
+          nowIso,
+          deliveredAt
         );
       const orderId = Number(orderRes.lastInsertRowid);
 

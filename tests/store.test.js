@@ -110,10 +110,10 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.equal(kOrder2.items.length, 1);
     assert.equal(kOrder2.items[0].product_name, 'Muzza');
 
-    // Pedido solo de bebidas o helados no debe aparecer en Cocina
+    // Pedido solo de helados + bebidas no va a Cocina ni a Pedidos en curso en Caja
     const helado = catalog.products.find((p) => p.category_name === 'Helados');
     assert.ok(helado);
-    const drinkOnly = store.createOrder({
+    const heladoDrinkOrder = store.createOrder({
       orderType: 'mostrador',
       paymentMethod: 'efectivo',
       items: [
@@ -121,9 +121,12 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
         { variantId: helado.variants[0].id, quantity: 1 },
       ],
     });
-    const kitchenAfterDrink = store.getKitchenSummary();
-    assert.ok(!kitchenAfterDrink.orders.some((o) => o.id === drinkOnly.id));
-    store.cancelOrder(drinkOnly.id, 'Limpieza test');
+    assert.equal(heladoDrinkOrder.kitchen_status, 'delivered');
+    assert.ok(
+      !store.listOrders({ activeKitchenOnly: true }).some((o) => o.id === heladoDrinkOrder.id)
+    );
+    assert.ok(!store.getKitchenSummary().orders.some((o) => o.id === heladoDrinkOrder.id));
+    store.cancelOrder(heladoDrinkOrder.id, 'Limpieza test');
 
     // Marcar entrega parcial por ítem en pedido de mostrador
     const toggled = store.toggleOrderItemDelivered(order1.id, order1.items[0].id, true);
