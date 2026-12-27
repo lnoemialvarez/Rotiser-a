@@ -1,6 +1,5 @@
 /**
- * Carga datos iniciales editables para los 5 rubros de la roticería:
- * Hamburguesas, Panchos, Papas fritas, Pizzas y Bebidas.
+ * Carga el menú oficial de la roticería (Menú K&M), completamente editable desde Admin.
  * @param {import('node:sqlite').DatabaseSync} db
  */
 export function seedInitialData(db) {
@@ -8,24 +7,20 @@ export function seedInitialData(db) {
     "INSERT OR IGNORE INTO settings (key, value) VALUES ('admin_pin', '1234')"
   ).run();
 
-  const countRow = db.prepare('SELECT COUNT(*) AS count FROM categories').get();
-  let shouldReseedOldDemo = false;
-  if (countRow.count > 0) {
-    const ordersCount = db.prepare('SELECT COUNT(*) AS count FROM orders').get().count;
-    const hasOldDemo = db
-      .prepare("SELECT COUNT(*) AS count FROM categories WHERE name IN ('Pollos y Carnes', 'Empanadas y Tartas')")
-      .get().count;
-    if (ordersCount === 0 && hasOldDemo > 0) {
-      shouldReseedOldDemo = true;
-    } else {
-      return;
-    }
+  const menuVersionRow = db
+    .prepare("SELECT value FROM settings WHERE key = 'menu_version'")
+    .get();
+  if (menuVersionRow?.value === 'kym_v1') {
+    return;
   }
+
+  const countRow = db.prepare('SELECT COUNT(*) AS count FROM categories').get();
+  const ordersCount = db.prepare('SELECT COUNT(*) AS count FROM orders').get().count;
 
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE;');
   try {
-    if (shouldReseedOldDemo) {
+    if (countRow.count > 0 && ordersCount === 0) {
       db.exec(`
         DELETE FROM stock_movements;
         DELETE FROM combo_items;
@@ -34,11 +29,20 @@ export function seedInitialData(db) {
         DELETE FROM categories;
         DELETE FROM quick_notes;
       `);
+    } else if (countRow.count > 0) {
+      // Hay pedidos históricos: desactivar el menú anterior sin romper claves foráneas
+      db.exec(`
+        UPDATE categories SET active = 0;
+        UPDATE products SET active = 0;
+        UPDATE product_variants SET active = 0;
+        UPDATE quick_notes SET active = 0;
+      `);
     }
 
-    const insertCategory = db.prepare(
-      'INSERT INTO categories (name, sort_order, active) VALUES (?, ?, 1)'
-    );
+    const upsertCategory = db.prepare(`
+      INSERT INTO categories (name, sort_order, active) VALUES (?, ?, 1)
+      ON CONFLICT(name) DO UPDATE SET sort_order = excluded.sort_order, active = 1
+    `);
 
     const catIds = {};
     const categories = [
@@ -46,11 +50,14 @@ export function seedInitialData(db) {
       ['Panchos', 2],
       ['Papas fritas', 3],
       ['Pizzas', 4],
-      ['Bebidas', 5],
+      ['Empanadas', 5],
+      ['Gaseosas', 6],
+      ['Cervezas', 7],
     ];
     for (const [name, order] of categories) {
-      const res = insertCategory.run(name, order);
-      catIds[name] = Number(res.lastInsertRowid);
+      upsertCategory.run(name, order);
+      const row = db.prepare('SELECT id FROM categories WHERE name = ?').get(name);
+      catIds[name] = row.id;
     }
 
     const insertProduct = db.prepare(`
@@ -70,7 +77,7 @@ export function seedInitialData(db) {
         catIds[cat],
         prod.name,
         prod.description ?? '',
-        prod.trackStock ? 1 : 0,
+        prod.trackStock !== false ? 1 : 0,
         prod.stockQty ?? 0,
         prod.lowStockThreshold ?? 3,
         prod.unitLabel ?? 'unidad',
@@ -85,292 +92,295 @@ export function seedInitialData(db) {
       return pid;
     };
 
-    // 1. Hamburguesas
+    // 1. HAMBURGUESAS (incluye papas fritas)
     createProd(
       'Hamburguesas',
       {
-        name: 'Hamburguesa Clásica',
-        description: 'Medallón de carne, lechuga, tomate y aderezo',
-        trackStock: true,
+        name: 'Hamburguesa Normal',
+        description: 'Incluye papas fritas',
         stockQty: 30,
         lowStockThreshold: 5,
-        unitLabel: 'unidad',
         imageUrl: '/assets/hamburguesa.svg',
       },
       [
-        { name: 'Simple', price: 6500, multiplier: 1 },
-        { name: 'Doble', price: 8500, multiplier: 1 },
+        { name: 'Simple', price: 6500 },
+        { name: 'Doble', price: 7900 },
       ]
     );
 
     createProd(
       'Hamburguesas',
       {
-        name: 'Hamburguesa con Queso',
-        description: 'Medallón de carne y doble queso cheddar',
-        trackStock: true,
+        name: 'Con Queso Cremoso',
+        description: 'Incluye papas fritas',
         stockQty: 30,
         lowStockThreshold: 5,
-        unitLabel: 'unidad',
         imageUrl: '/assets/hamburguesa.svg',
       },
       [
-        { name: 'Simple', price: 7000, multiplier: 1 },
-        { name: 'Doble', price: 9200, multiplier: 1 },
+        { name: 'Simple', price: 7000 },
+        { name: 'Doble', price: 8500 },
       ]
     );
 
     createProd(
       'Hamburguesas',
       {
-        name: 'Hamburguesa Completa',
-        description: 'Jamón, queso, huevo, lechuga y tomate',
-        trackStock: true,
+        name: 'Hamburguesa KyM',
+        description: 'Cebolla caramelizada, paleta, tomate, salsa KyM. Incluye papas fritas',
         stockQty: 25,
         lowStockThreshold: 5,
-        unitLabel: 'unidad',
         imageUrl: '/assets/hamburguesa.svg',
       },
       [
-        { name: 'Simple', price: 8200, multiplier: 1 },
-        { name: 'Doble', price: 10500, multiplier: 1 },
+        { name: 'Simple', price: 7500 },
+        { name: 'Doble', price: 9000 },
       ]
     );
 
     createProd(
       'Hamburguesas',
       {
-        name: 'Hamburguesa Bacon & Cheddar',
-        description: 'Panceta crocante, cheddar y cebolla caramelizada',
-        trackStock: true,
+        name: 'Hamburguesa Kymortal',
+        description: 'Incluye papas fritas',
         stockQty: 20,
         lowStockThreshold: 4,
-        unitLabel: 'unidad',
         imageUrl: '/assets/hamburguesa.svg',
       },
       [
-        { name: 'Simple', price: 8800, multiplier: 1 },
-        { name: 'Doble', price: 11200, multiplier: 1 },
+        { name: 'Simple', price: 9000 },
+        { name: 'Doble', price: 10900 },
       ]
     );
 
-    // 2. Panchos
     createProd(
-      'Panchos',
+      'Hamburguesas',
       {
-        name: 'Pancho Clásico',
-        description: 'Salchicha, pan suave y aderezos a elección',
-        trackStock: true,
+        name: 'Extra Medallón',
+        description: 'Adicional de carne para hamburguesa',
+        stockQty: 40,
+        lowStockThreshold: 5,
+        imageUrl: '/assets/hamburguesa.svg',
+      },
+      [{ name: 'Única', price: 2300 }]
+    );
+
+    // 2. PANCHOS
+    const panchos = [
+      ['Super Pancho', '', 2500, 40],
+      ['Pancho con Huevo', '', 3300, 30],
+      ['Pancho con Cheddar', '', 3500, 30],
+      ['Pancho con J&Q', 'Jamón y queso', 4000, 30],
+      ['Pancho KyM', 'Salchicha ahumada, salsa criolla, chimichurri, salsa KyM', 4500, 25],
+      ['Pancho con Poncho', '', 3500, 30],
+    ];
+    for (const [name, description, price, stockQty] of panchos) {
+      createProd(
+        'Panchos',
+        {
+          name,
+          description,
+          stockQty,
+          lowStockThreshold: 6,
+          imageUrl: '/assets/pancho.svg',
+        },
+        [{ name: 'Única', price }]
+      );
+    }
+
+    // 3. PAPAS FRITAS
+    createProd(
+      'Papas fritas',
+      {
+        name: 'Porción de Papas',
+        description: 'Opción con aderezos (+$500) o condimentadas (+$300)',
+        stockQty: 35,
+        lowStockThreshold: 6,
+        unitLabel: 'porción',
+        imageUrl: '/assets/papas.svg',
+      },
+      [{ name: 'Única', price: 6900 }]
+    );
+
+    createProd(
+      'Papas fritas',
+      {
+        name: 'Papas con Cheddar',
+        description: 'Porción con salsa cheddar',
+        stockQty: 25,
+        lowStockThreshold: 5,
+        unitLabel: 'porción',
+        imageUrl: '/assets/papas.svg',
+      },
+      [{ name: 'Única', price: 7900 }]
+    );
+
+    createProd(
+      'Papas fritas',
+      {
+        name: 'Salchipapa',
+        description: 'Papas fritas con salchicha',
+        stockQty: 25,
+        lowStockThreshold: 5,
+        unitLabel: 'porción',
+        imageUrl: '/assets/papas.svg',
+      },
+      [{ name: 'Única', price: 7900 }]
+    );
+
+    createProd(
+      'Papas fritas',
+      {
+        name: 'Cono de Papas',
+        description: 'Porción en cono',
         stockQty: 40,
         lowStockThreshold: 8,
-        unitLabel: 'unidad',
-        imageUrl: '/assets/pancho.svg',
-      },
-      [{ name: 'Única', price: 3200, multiplier: 1 }]
-    );
-
-    createProd(
-      'Panchos',
-      {
-        name: 'Super Pancho',
-        description: 'Salchicha larga con lluvia de papas pay',
-        trackStock: true,
-        stockQty: 35,
-        lowStockThreshold: 6,
-        unitLabel: 'unidad',
-        imageUrl: '/assets/pancho.svg',
-      },
-      [{ name: 'Única', price: 4500, multiplier: 1 }]
-    );
-
-    createProd(
-      'Panchos',
-      {
-        name: 'Pancho Cheddar y Panceta',
-        description: 'Salchicha, cheddar fundido y panceta picada',
-        trackStock: true,
-        stockQty: 25,
-        lowStockThreshold: 5,
-        unitLabel: 'unidad',
-        imageUrl: '/assets/pancho.svg',
-      },
-      [{ name: 'Única', price: 5400, multiplier: 1 }]
-    );
-
-    // 3. Papas fritas
-    createProd(
-      'Papas fritas',
-      {
-        name: 'Papas Fritas Clásicas',
-        description: 'Crujientes al punto justo',
-        trackStock: true,
-        stockQty: 35,
-        lowStockThreshold: 6,
-        unitLabel: 'porción',
+        unitLabel: 'cono',
         imageUrl: '/assets/papas.svg',
       },
-      [
-        { name: 'Chicas', price: 3800, multiplier: 1 },
-        { name: 'Grandes', price: 5500, multiplier: 1.5 },
-      ]
+      [{ name: 'Única', price: 3900 }]
     );
 
     createProd(
       'Papas fritas',
       {
-        name: 'Papas Cheddar y Panceta',
-        description: 'Con salsa cheddar y bacon crocante',
-        trackStock: true,
-        stockQty: 25,
-        lowStockThreshold: 5,
-        unitLabel: 'porción',
+        name: 'Extra Aderezos',
+        description: 'Adicional para papas fritas',
+        trackStock: false,
         imageUrl: '/assets/papas.svg',
       },
-      [
-        { name: 'Chicas', price: 5400, multiplier: 1 },
-        { name: 'Grandes', price: 7500, multiplier: 1.5 },
-      ]
-    );
-
-    // 4. Pizzas
-    createProd(
-      'Pizzas',
-      {
-        name: 'Pizza Muzzarella',
-        description: 'Salsa de tomate, muzzarella y aceitunas',
-        trackStock: true,
-        stockQty: 20,
-        lowStockThreshold: 4,
-        unitLabel: 'pizza',
-        imageUrl: '/assets/pizza.svg',
-      },
-      [
-        { name: 'Chica (4 porc.)', price: 7500, multiplier: 0.5 },
-        { name: 'Grande (8 porc.)', price: 12500, multiplier: 1 },
-      ]
+      [{ name: 'Única', price: 500 }]
     );
 
     createProd(
-      'Pizzas',
+      'Papas fritas',
       {
-        name: 'Pizza Napolitana',
-        description: 'Muzzarella, tomate en rodajas, ajo y orégano',
-        trackStock: true,
-        stockQty: 15,
-        lowStockThreshold: 3,
-        unitLabel: 'pizza',
-        imageUrl: '/assets/pizza.svg',
+        name: 'Extra Condimentadas',
+        description: 'Pimienta, ajo y orégano',
+        trackStock: false,
+        imageUrl: '/assets/papas.svg',
       },
-      [
-        { name: 'Chica (4 porc.)', price: 8500, multiplier: 0.5 },
-        { name: 'Grande (8 porc.)', price: 14000, multiplier: 1 },
-      ]
+      [{ name: 'Única', price: 300 }]
     );
 
-    createProd(
-      'Pizzas',
-      {
-        name: 'Pizza Especial',
-        description: 'Muzzarella, jamón cocido y morrones',
-        trackStock: true,
-        stockQty: 15,
-        lowStockThreshold: 3,
-        unitLabel: 'pizza',
-        imageUrl: '/assets/pizza.svg',
-      },
-      [
-        { name: 'Chica (4 porc.)', price: 9200, multiplier: 0.5 },
-        { name: 'Grande (8 porc.)', price: 15200, multiplier: 1 },
-      ]
-    );
+    // 4. PIZZAS
+    const pizzas = [
+      ['Muzza', 9900],
+      ['Especial', 12500],
+      ['Choclo', 13500],
+      ['Napolitana', 10500],
+      ['Fugazzeta', 10500],
+      ['Hawaiana', 14500],
+      ['Pizzetas', 3500],
+    ];
+    for (const [name, price] of pizzas) {
+      createProd(
+        'Pizzas',
+        {
+          name,
+          stockQty: 20,
+          lowStockThreshold: 4,
+          unitLabel: 'pizza',
+          imageUrl: '/assets/pizza.svg',
+        },
+        [{ name: 'Única', price }]
+      );
+    }
 
-    createProd(
-      'Pizzas',
-      {
-        name: 'Pizza Fugazzeta',
-        description: 'Doble muzzarella y cebolla caramelizada',
-        trackStock: true,
-        stockQty: 15,
-        lowStockThreshold: 3,
-        unitLabel: 'pizza',
-        imageUrl: '/assets/pizza.svg',
-      },
-      [
-        { name: 'Chica (4 porc.)', price: 8500, multiplier: 0.5 },
-        { name: 'Grande (8 porc.)', price: 13800, multiplier: 1 },
-      ]
-    );
+    // 5. EMPANADAS
+    const empanadas = ['Empanadas de Carne', 'Empanadas de Jamón y Queso', 'Empanadas de Carne Picante'];
+    for (const name of empanadas) {
+      createProd(
+        'Empanadas',
+        {
+          name,
+          stockQty: 60,
+          lowStockThreshold: 12,
+          unitLabel: 'unidad',
+          imageUrl: '/assets/empanada.svg',
+        },
+        [
+          { name: '1/2 Docena', price: 6000, multiplier: 6 },
+          { name: '1 Docena', price: 11500, multiplier: 12 },
+        ]
+      );
+    }
 
-    // 5. Bebidas (ejemplos editables hasta definir marcas)
-    createProd(
-      'Bebidas',
-      {
-        name: 'Gaseosa 500ml',
-        description: 'Marca a definir desde Admin',
-        trackStock: true,
-        stockQty: 40,
-        lowStockThreshold: 6,
-        unitLabel: 'botella',
-        imageUrl: '/assets/bebida.svg',
-      },
-      [{ name: '500ml', price: 2500, multiplier: 1 }]
-    );
+    // 6. GASEOSAS
+    const gaseosas = [
+      ['Agua 500cc', 900],
+      ['Coca Cola 500cc', 2000],
+      ['Fanta 500cc', 2000],
+      ['Sprite 500cc', 2000],
+      ['Coca Cola 1.2L', 3500],
+      ['Fanta 1.2L', 3500],
+      ['Sprite 1.2L', 3500],
+      ['Talca 3L', 2900],
+      ['Agua Saborizada 1.5L', 2000],
+      ['Coca Cola 2.5L Retorn.', 4900],
+      ['Coca Cola Descart.', 5500],
+    ];
+    for (const [name, price] of gaseosas) {
+      createProd(
+        'Gaseosas',
+        {
+          name,
+          stockQty: 30,
+          lowStockThreshold: 6,
+          unitLabel: 'botella',
+          imageUrl: '/assets/bebida.svg',
+        },
+        [{ name: 'Única', price }]
+      );
+    }
 
-    createProd(
-      'Bebidas',
-      {
-        name: 'Gaseosa 1.5L',
-        description: 'Marca a definir desde Admin',
-        trackStock: true,
-        stockQty: 24,
-        lowStockThreshold: 4,
-        unitLabel: 'botella',
-        imageUrl: '/assets/bebida.svg',
-      },
-      [{ name: '1.5L', price: 4200, multiplier: 1 }]
-    );
-
-    createProd(
-      'Bebidas',
-      {
-        name: 'Agua Mineral 500ml',
-        description: 'Con o sin gas',
-        trackStock: true,
-        stockQty: 30,
-        lowStockThreshold: 6,
-        unitLabel: 'botella',
-        imageUrl: '/assets/bebida.svg',
-      },
-      [{ name: '500ml', price: 1800, multiplier: 1 }]
-    );
-
-    createProd(
-      'Bebidas',
-      {
-        name: 'Cerveza Lata 473ml',
-        description: 'Bien fría',
-        trackStock: true,
-        stockQty: 24,
-        lowStockThreshold: 4,
-        unitLabel: 'lata',
-        imageUrl: '/assets/bebida.svg',
-      },
-      [{ name: '473ml', price: 3400, multiplier: 1 }]
-    );
+    // 7. CERVEZAS
+    const cervezas = [
+      ['Lata Quilmes', 3000],
+      ['Lata Baja Cero', 2900],
+      ['Lata Dr. Lemon', 3000],
+      ['Lata Fernet', 3000],
+      ['Porroncito', 2000],
+      ['Latón Quilmes', 3500],
+      ['Quilmes 1L', 4000],
+      ['Dr. Lemon 750ml', 3500],
+      ['Vino Estancia Mendoza', 5500],
+      ['Champagne', 6000],
+      ['Fernet Búho', 11500],
+    ];
+    for (const [name, price] of cervezas) {
+      createProd(
+        'Cervezas',
+        {
+          name,
+          stockQty: 24,
+          lowStockThreshold: 4,
+          unitLabel: 'unidad',
+          imageUrl: '/assets/cerveza.svg',
+        },
+        [{ name: 'Única', price }]
+      );
+    }
 
     const insertNote = db.prepare(
-      'INSERT INTO quick_notes (label, sort_order, active) VALUES (?, ?, 1)'
+      `INSERT INTO quick_notes (label, sort_order, active) VALUES (?, ?, 1)
+       ON CONFLICT(label) DO UPDATE SET sort_order = excluded.sort_order, active = 1`
     );
     const notes = [
       'Sin sal',
+      'Con salsa KyM',
+      'Sin salsa KyM',
+      'Condimentadas',
       'Sin aderezos',
-      'Sin cebolla',
-      'Sin tomate',
-      'Bien cocido',
       'Aderezos aparte',
+      'Sin cebolla',
       'Para llevar',
     ];
     notes.forEach((label, idx) => insertNote.run(label, idx + 1));
+
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('menu_version', 'kym_v1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run();
 
     db.exec('COMMIT;');
   } catch (err) {
