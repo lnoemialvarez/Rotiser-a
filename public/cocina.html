@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cocina (KDS) — Roticería</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">COCINA</span>
+      <span>Pantalla de Pedidos en Vivo</span>
+    </div>
+    <nav class="nav-links">
+      <a href="/" class="nav-link">Caja</a>
+      <a href="/cocina.html" class="nav-link active">Cocina (KDS)</a>
+      <a href="/admin.html" class="nav-link">Stock, Cierre y Menú</a>
+    </nav>
+    <div class="topbar-right">
+      <button id="btnSoundToggle" class="btn btn-ghost btn-sm" type="button">Sonido: ACTIVADO</button>
+      <button id="btnFullscreen" class="btn btn-ghost btn-sm" type="button">Pantalla completa</button>
+      <div id="sseStatus" class="sse-pill">
+        <span class="sse-dot"></span>
+        <span class="sse-text">En vivo</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="kds-wrap">
+    <section class="card kds-toolbar">
+      <div id="kdsFilters" class="kds-counters">
+        <button type="button" class="kds-counter-pill active" data-filter="all">Todos activos (0)</button>
+        <button type="button" class="kds-counter-pill" data-filter="pending">Pendientes (0)</button>
+        <button type="button" class="kds-counter-pill" data-filter="preparing">En preparación (0)</button>
+        <button type="button" class="kds-counter-pill" data-filter="ready">Listos (0)</button>
+      </div>
+      <div style="font-size:0.88rem;color:var(--muted);">
+        Última actualización: <strong id="lastUpdated">-</strong>
+      </div>
+    </section>
+
+    <div class="kds-layout">
+      <aside class="card kds-prep-panel">
+        <h2 style="margin:0;font-size:1.05rem;">En cola para preparar</h2>
+        <div style="font-size:0.82rem;color:var(--muted);margin-top:2px;">
+          Suma de pedidos pendientes y en preparación
+        </div>
+        <div id="prepSummaryList" class="prep-list"></div>
+      </aside>
+
+      <section id="kdsGrid" class="kds-grid"></section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/cocina.js"></script>
+</body>
+</html>
