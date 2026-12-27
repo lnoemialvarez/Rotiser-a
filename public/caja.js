@@ -316,7 +316,7 @@ function handleProductTap(productId) {
     el.variantModalBody.innerHTML = `
       ${descHtml}
       ${extrasHtml}
-      <button type="button" id="btnAddFriesWithExtras" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-base-price="${baseVar.price}" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
+      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-base-price="${baseVar.price}" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
         Agregar (${formatMoney(baseVar.price)})
       </button>
     `;
@@ -329,7 +329,7 @@ function handleProductTap(productId) {
     el.variantModalBody.innerHTML = `
       ${descHtml}
       ${buildIncludedModifiersHtml()}
-      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}" data-collect-included-mods="1">
+      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-base-price="${baseVar.price}" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}" data-collect-included-mods="1">
         Agregar (${formatMoney(baseVar.price)})
       </button>
     `;
@@ -337,33 +337,58 @@ function handleProductTap(productId) {
     return;
   }
 
-  const extraBurgerHtml = extraMedallon
-    ? `
-      <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-top:6px;cursor:pointer;background:var(--surface-alt);">
-        <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
-          <input type="checkbox" class="extra-prod-chk" data-ex-prod="${extraMedallon.id}" data-ex-var="${extraMedallon.variants[0].id}" data-ex-price="${extraMedallon.variants[0].price}" />
-          + Extra Medallón
-        </span>
-        <strong style="color:var(--primary);">+${formatMoney(extraMedallon.variants[0].price)}</strong>
-      </label>`
-    : '';
+  if (isBurger) {
+    const defaultVar = product.variants[0];
+    const extraBurgerHtml = extraMedallon
+      ? `
+        <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-top:6px;cursor:pointer;background:var(--surface-alt);">
+          <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
+            <input type="checkbox" class="extra-prod-chk" data-ex-prod="${extraMedallon.id}" data-ex-var="${extraMedallon.variants[0].id}" data-ex-price="${extraMedallon.variants[0].price}" />
+            + Extra Medallón
+          </span>
+          <strong style="color:var(--primary);">+${formatMoney(extraMedallon.variants[0].price)}</strong>
+        </label>`
+      : '';
 
-  const burgerModifiersHtml = isBurger ? buildIncludedModifiersHtml() : '';
+    const variantSelectorHtml = `
+      <div style="display:grid;grid-template-columns:repeat(${Math.min(product.variants.length, 2)}, 1fr);gap:8px;margin-bottom:4px;">
+        ${product.variants
+          .map(
+            (v, idx) => `
+          <button type="button" class="variant-picker-btn burger-var-option ${idx === 0 ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
+            <span>${escapeHtml(v.name)}</span>
+            <span style="color:var(--primary);">${formatMoney(v.price)}</span>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+
+    el.variantModalBody.innerHTML =
+      descHtml +
+      variantSelectorHtml +
+      extraBurgerHtml +
+      buildIncludedModifiersHtml() +
+      `<button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-base-price="${defaultVar.price}" data-pick-prod="${product.id}" data-pick-var="${defaultVar.id}" data-collect-included-mods="1">
+        Agregar (${formatMoney(defaultVar.price)})
+      </button>`;
+    el.variantModal.classList.remove('hidden');
+    return;
+  }
 
   el.variantModalBody.innerHTML =
     descHtml +
     product.variants
       .map(
         (v) => `
-        <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}" ${isBurger ? 'data-collect-included-mods="1"' : ''}>
+        <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}">
           <span>${escapeHtml(v.name)}</span>
           <span style="color:var(--primary);">${formatMoney(v.price)}</span>
         </button>
       `
       )
-      .join('') +
-    extraBurgerHtml +
-    burgerModifiersHtml;
+      .join('');
   el.variantModal.classList.remove('hidden');
 }
 
@@ -628,6 +653,16 @@ el.productGrid.addEventListener('click', (ev) => {
   handleProductTap(tile.dataset.productId);
 });
 
+function updateModalAddButtonPrice() {
+  const addBtn = document.getElementById('btnAddModalItem');
+  if (!addBtn) return;
+  let total = Number(addBtn.dataset.basePrice || 0);
+  el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((c) => {
+    total += Number(c.dataset.exPrice || 0);
+  });
+  addBtn.textContent = `Agregar (${formatMoney(total)})`;
+}
+
 el.variantModalBody.addEventListener('change', (ev) => {
   const modChk = ev.target.closest('.included-mod-chk');
   if (modChk) {
@@ -652,17 +687,23 @@ el.variantModalBody.addEventListener('change', (ev) => {
       subpanel.style.display = chk.checked ? 'block' : 'none';
     }
   }
-  const addBtn = document.getElementById('btnAddFriesWithExtras');
-  if (addBtn) {
-    let total = Number(addBtn.dataset.basePrice || 0);
-    el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((c) => {
-      total += Number(c.dataset.exPrice || 0);
-    });
-    addBtn.textContent = `Agregar (${formatMoney(total)})`;
-  }
+  updateModalAddButtonPrice();
 });
 
 el.variantModalBody.addEventListener('click', (ev) => {
+  const burgerOpt = ev.target.closest('.burger-var-option');
+  if (burgerOpt) {
+    el.variantModalBody.querySelectorAll('.burger-var-option').forEach((b) =>
+      b.classList.toggle('active', b === burgerOpt)
+    );
+    const addBtn = document.getElementById('btnAddModalItem');
+    if (addBtn) {
+      addBtn.dataset.pickVar = burgerOpt.dataset.varId;
+      addBtn.dataset.basePrice = burgerOpt.dataset.varPrice;
+      updateModalAddButtonPrice();
+    }
+    return;
+  }
   const presetBtn = ev.target.closest('[data-preset]');
   if (presetBtn) {
     const box = presetBtn.closest('.extra-chips-box');

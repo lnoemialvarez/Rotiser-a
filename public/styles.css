@@ -416,6 +416,12 @@ textarea {
   background: var(--primary-soft);
 }
 
+.variant-picker-btn.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
 .checkout-total-banner {
   background: #1f1a17;
   color: #fff;
