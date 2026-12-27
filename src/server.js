@@ -16,6 +16,9 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
 };
 
@@ -46,13 +49,13 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let raw = '';
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 1024 * 1024) {
+      if (size > maxBytes) {
         reject(new AppError('Cuerpo de la solicitud demasiado grande.', 413));
         req.destroy();
         return;
@@ -81,6 +84,11 @@ function readJsonBody(req) {
 export function createAppServer(options = {}) {
   const dbPath = options.dbPath ?? path.join(ROOT_DIR, 'data', 'roticeria.db');
   const publicDir = options.publicDir ?? path.join(ROOT_DIR, 'public');
+  const uploadsDir =
+    options.uploadsDir ??
+    (dbPath === ':memory:'
+      ? path.join(os.tmpdir(), 'roticeria-test-uploads')
+      : path.join(path.dirname(dbPath), 'uploads'));
   const store = createStore(dbPath, { seed: options.seed });
   const sseClients = new Set();
 
@@ -179,6 +187,45 @@ export function createAppServer(options = {}) {
       store.deleteQuickNote(Number(noteMatch[1]));
       broadcast('catalog:updated', {});
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/verify-pin') {
+      const body = await readJsonBody(req);
+      if (!store.verifyAdminPin(body.pin)) {
+        return sendJson(res, 401, { error: 'PIN de administrador incorrecto.' });
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/change-pin') {
+      const body = await readJsonBody(req);
+      const result = store.updateAdminPin(body);
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && pathname === '/api/upload-image') {
+      const body = await readJsonBody(req, 5 * 1024 * 1024);
+      const dataUrl = String(body.dataUrl || '');
+      const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        throw new AppError('Formato de imagen inválido. Usá PNG, JPG o WEBP.');
+      }
+      const extMap = {
+        png: 'png',
+        jpeg: 'jpg',
+        jpg: 'jpg',
+        webp: 'webp',
+        'svg+xml': 'svg',
+      };
+      const ext = extMap[match[1]];
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.length > 3 * 1024 * 1024) {
+        throw new AppError('La imagen supera el límite de 3 MB.');
+      }
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      const fileName = `prod-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.${ext}`;
+      fs.writeFileSync(path.join(uploadsDir, fileName), buffer);
+      return sendJson(res, 201, { imageUrl: `/uploads/${fileName}` });
     }
 
     if (method === 'POST' && pathname === '/api/stock/adjust') {
@@ -286,9 +333,16 @@ export function createAppServer(options = {}) {
     let relPath = decodeURIComponent(urlObj.pathname);
     if (relPath === '/') relPath = '/index.html';
 
-    const resolvedPublic = path.resolve(publicDir);
-    const targetPath = path.resolve(resolvedPublic, `.${relPath}`);
-    if (!targetPath.startsWith(resolvedPublic)) {
+    let baseDir = path.resolve(publicDir);
+    let targetPath = path.resolve(baseDir, `.${relPath}`);
+
+    if (relPath.startsWith('/uploads/')) {
+      baseDir = path.resolve(uploadsDir);
+      const subRel = relPath.slice('/uploads'.length);
+      targetPath = path.resolve(baseDir, `.${subRel}`);
+    }
+
+    if (!targetPath.startsWith(baseDir)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Acceso denegado');
       return;

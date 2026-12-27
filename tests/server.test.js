@@ -13,7 +13,7 @@ async function requestJson(baseUrl, method, route, body) {
   return { status: res.status, data };
 }
 
-test('Etapa 2: API HTTP y sincronización SSE en tiempo real entre Caja y Cocina', async () => {
+test('API HTTP y sincronización SSE en tiempo real entre Caja y Cocina', async () => {
   const app = createAppServer({ dbPath: ':memory:' });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
@@ -54,14 +54,15 @@ test('Etapa 2: API HTTP y sincronización SSE en tiempo real entre Caja y Cocina
 
     const catRes = await requestJson(baseUrl, 'GET', '/api/catalog');
     assert.equal(catRes.status, 200);
-    const pollo = catRes.data.products.find((p) => p.name === 'Pollo al Spiedo');
-    const variantId = pollo.variants[0].id;
+    const burger = catRes.data.products.find((p) => p.name === 'Hamburguesa Clásica');
+    assert.ok(burger);
+    const variantId = burger.variants[0].id;
 
     const orderRes = await requestJson(baseUrl, 'POST', '/api/orders', {
       customerName: 'Sofía',
       orderType: 'mostrador',
       paymentMethod: 'transferencia',
-      items: [{ variantId, quantity: 1, notes: 'Cortado en presas' }],
+      items: [{ variantId, quantity: 1, notes: 'Sin cebolla' }],
     });
     assert.equal(orderRes.status, 201);
     const orderId = orderRes.data.order.id;
@@ -88,14 +89,14 @@ test('Etapa 2: API HTTP y sincronización SSE en tiempo real entre Caja y Cocina
     assert.equal(csvRes.status, 200);
     const csvText = await csvRes.text();
     assert.ok(csvText.includes('Sofía'));
-    assert.ok(csvText.includes('Pollo al Spiedo'));
+    assert.ok(csvText.includes('Hamburguesa Clásica'));
   } finally {
     sseAbort.abort();
     await app.closeAll();
   }
 });
 
-test('Etapa 6: Archivos estáticos, gestión de catálogo, stock masivo y flujo completo de caja', async () => {
+test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja', async () => {
   const app = createAppServer({ dbPath: ':memory:' });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
@@ -112,6 +113,11 @@ test('Etapa 6: Archivos estáticos, gestión de catálogo, stock masivo y flujo 
       '/caja.js',
       '/cocina.js',
       '/admin.js',
+      '/assets/hamburguesa.svg',
+      '/assets/pancho.svg',
+      '/assets/papas.svg',
+      '/assets/pizza.svg',
+      '/assets/bebida.svg',
     ];
     for (const route of staticRoutes) {
       const res = await fetch(`${baseUrl}${route}`);
@@ -122,56 +128,64 @@ test('Etapa 6: Archivos estáticos, gestión de catálogo, stock masivo y flujo 
     const traversal = await fetch(`${baseUrl}/../package.json`);
     assert.ok(traversal.status === 403 || traversal.status === 404);
 
-    // Crear categoría y producto nuevo vía HTTP
-    const catRes = await requestJson(baseUrl, 'POST', '/api/categories', {
-      name: 'Postres',
+    // Verificar PIN Admin y cambio de PIN
+    const badPin = await requestJson(baseUrl, 'POST', '/api/admin/verify-pin', {
+      pin: '9999',
     });
-    assert.equal(catRes.status, 201);
+    assert.equal(badPin.status, 401);
+
+    const goodPin = await requestJson(baseUrl, 'POST', '/api/admin/verify-pin', {
+      pin: '1234',
+    });
+    assert.equal(goodPin.status, 200);
+
+    // Subir imagen de prueba (PNG 1x1) y verificar que se sirva
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const uploadRes = await requestJson(baseUrl, 'POST', '/api/upload-image', {
+      dataUrl: `data:image/png;base64,${tinyPngBase64}`,
+      filename: 'test.png',
+    });
+    assert.equal(uploadRes.status, 201);
+    assert.ok(uploadRes.data.imageUrl.startsWith('/uploads/'));
+    const imgFetch = await fetch(`${baseUrl}${uploadRes.data.imageUrl}`);
+    assert.equal(imgFetch.status, 200);
+
+    // Crear producto nuevo desde Admin con la imagen subida
+    const catalogRes = await requestJson(baseUrl, 'GET', '/api/catalog');
+    const panchoCat = catalogRes.data.categories.find((c) => c.name === 'Panchos');
 
     const prodRes = await requestJson(baseUrl, 'POST', '/api/products', {
-      name: 'Flan Casero',
-      categoryId: catRes.data.category.id,
-      stockQty: 12,
-      unitLabel: 'porción',
-      variants: [{ name: 'Con dulce de leche', price: 3200, stockMultiplier: 1 }],
+      name: 'Pancho Alemán',
+      categoryId: panchoCat.id,
+      stockQty: 15,
+      unitLabel: 'unidad',
+      imageUrl: uploadRes.data.imageUrl,
+      variants: [{ name: 'Única', price: 5200, stockMultiplier: 1 }],
     });
     assert.equal(prodRes.status, 201);
-    const flan = prodRes.data.product;
+    const pancho = prodRes.data.product;
+    assert.equal(pancho.image_url, uploadRes.data.imageUrl);
 
-    // Ajuste de stock masivo y apertura de caja
+    // Apertura de caja, venta y cierre
     const openRes = await requestJson(baseUrl, 'POST', '/api/cash/open', {
       openingAmount: 5000,
     });
     assert.equal(openRes.status, 201);
 
-    const bulkRes = await requestJson(baseUrl, 'POST', '/api/stock/bulk', {
-      items: [{ productId: flan.id, stockQty: 20 }],
-    });
-    assert.equal(bulkRes.status, 200);
-
-    // Venta y posterior anulación con restauración
     const orderRes = await requestJson(baseUrl, 'POST', '/api/orders', {
       paymentMethod: 'efectivo',
-      cashReceived: 10000,
-      items: [{ variantId: flan.variants[0].id, quantity: 2 }],
+      cashReceived: 15000,
+      items: [{ variantId: pancho.variants[0].id, quantity: 2 }],
     });
     assert.equal(orderRes.status, 201);
-    assert.equal(orderRes.data.order.change_given, 3600);
-
-    const cancelRes = await requestJson(
-      baseUrl,
-      'POST',
-      `/api/orders/${orderRes.data.order.id}/cancel`,
-      { reason: 'Prueba' }
-    );
-    assert.equal(cancelRes.status, 200);
-    assert.equal(cancelRes.data.order.kitchen_status, 'cancelled');
+    assert.equal(orderRes.data.order.change_given, 4600);
 
     const closeRes = await requestJson(baseUrl, 'POST', '/api/cash/close', {
-      countedCash: 5000,
+      countedCash: 15400,
     });
     assert.equal(closeRes.status, 200);
-    assert.equal(closeRes.data.summary.expectedCash, 5000);
+    assert.equal(closeRes.data.summary.expectedCash, 15400);
   } finally {
     await app.closeAll();
   }

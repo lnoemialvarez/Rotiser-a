@@ -158,8 +158,8 @@ export function createStore(dbPath, options = {}) {
         .prepare(
           `INSERT INTO products (
             category_id, name, description, track_stock, stock_qty,
-            low_stock_threshold, unit_label, is_combo, active, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+            low_stock_threshold, unit_label, image_url, is_combo, active, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
         )
         .run(
           categoryId,
@@ -169,6 +169,7 @@ export function createStore(dbPath, options = {}) {
           Number.isFinite(stockQty) ? stockQty : 0,
           Number.isFinite(lowThreshold) ? lowThreshold : 3,
           String(payload.unitLabel || 'unidad').trim() || 'unidad',
+          String(payload.imageUrl ?? payload.image_url ?? '').trim(),
           isCombo,
           now
         );
@@ -245,14 +246,29 @@ export function createStore(dbPath, options = {}) {
         payload.unitLabel !== undefined
           ? String(payload.unitLabel).trim() || 'unidad'
           : existing.unit_label;
+      const imageUrl =
+        payload.imageUrl !== undefined || payload.image_url !== undefined
+          ? String(payload.imageUrl ?? payload.image_url ?? '').trim()
+          : existing.image_url;
       const active = payload.active !== undefined ? (payload.active ? 1 : 0) : existing.active;
 
       db.prepare(
         `UPDATE products
          SET category_id = ?, name = ?, description = ?, track_stock = ?,
-             low_stock_threshold = ?, unit_label = ?, is_combo = ?, active = ?
+             low_stock_threshold = ?, unit_label = ?, image_url = ?, is_combo = ?, active = ?
          WHERE id = ?`
-      ).run(categoryId, name, description, trackStock, lowThreshold, unitLabel, isCombo, active, id);
+      ).run(
+        categoryId,
+        name,
+        description,
+        trackStock,
+        lowThreshold,
+        unitLabel,
+        imageUrl,
+        isCombo,
+        active,
+        id
+      );
 
       if (Array.isArray(payload.variants)) {
         if (payload.variants.length === 0) {
@@ -1054,6 +1070,26 @@ export function createStore(dbPath, options = {}) {
     return `\uFEFF${rows.join('\n')}`;
   }
 
+  function verifyAdminPin(pin) {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'admin_pin'").get();
+    const expected = row ? row.value : '1234';
+    return String(pin ?? '').trim() === expected;
+  }
+
+  function updateAdminPin({ currentPin, newPin }) {
+    if (!verifyAdminPin(currentPin)) {
+      throw new AppError('El PIN actual es incorrecto.', 401);
+    }
+    const cleanNew = String(newPin ?? '').trim();
+    if (!/^\d{4,8}$/.test(cleanNew)) {
+      throw new AppError('El nuevo PIN debe tener entre 4 y 8 dígitos numéricos.');
+    }
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('admin_pin', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(cleanNew);
+    return { ok: true };
+  }
+
   function close() {
     db.close();
   }
@@ -1080,6 +1116,8 @@ export function createStore(dbPath, options = {}) {
     cancelOrder,
     getKitchenSummary,
     exportDailyCsv,
+    verifyAdminPin,
+    updateAdminPin,
     close,
   };
 }

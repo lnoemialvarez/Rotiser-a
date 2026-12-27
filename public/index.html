@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caja — Roticería</title>
+  <title>Nuevos Pedidos — Caja Roticería</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-badge">ROTICERÍA</span>
-      <span>Caja y Pedidos</span>
+      <span>Caja — Nuevos Pedidos</span>
     </div>
     <nav class="nav-links">
-      <a href="/" class="nav-link active">Caja</a>
+      <a href="/" class="nav-link active">Nuevos Pedidos</a>
       <a href="/cocina.html" class="nav-link">Cocina (KDS)</a>
-      <a href="/admin.html" class="nav-link">Stock, Cierre y Menú</a>
+      <a href="/admin.html" class="nav-link">Perfil Admin 🔒</a>
     </nav>
     <div class="topbar-right">
       <button id="btnWifiModal" class="btn btn-ghost btn-sm" type="button">Conectar Cocina (WiFi)</button>
@@ -29,8 +29,15 @@
   <main class="pos-layout">
     <section>
       <div class="catalog-toolbar">
-        <div class="search-row">
-          <input id="searchInput" class="input" type="search" placeholder="Buscar producto (ej. pollo, empanada, papas, combo)..." />
+        <div class="kiosk-section-head">
+          <h1 class="kiosk-title">Nuevos Pedidos</h1>
+          <input
+            id="searchInput"
+            class="input"
+            type="search"
+            style="max-width:290px;"
+            placeholder="Buscar producto..."
+          />
         </div>
         <div id="categoryPills" class="category-pills"></div>
       </div>
@@ -40,11 +47,65 @@
 
     <aside class="card cart-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 style="margin:0;font-size:1.15rem;">Pedido actual</h2>
+        <h2 style="margin:0;font-size:1.2rem;">Pedido actual</h2>
         <button id="btnClearCart" class="btn btn-secondary btn-sm" type="button">Vaciar</button>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+      <div id="cartItems" class="cart-items" style="max-height:420px;">
+        <div style="color:var(--muted);text-align:center;padding:34px 10px;">
+          Tocá un producto para sumarlo al pedido.
+        </div>
+      </div>
+
+      <div class="total-row">
+        <span>Total parcial</span>
+        <span id="cartTotal">$0</span>
+      </div>
+
+      <button id="btnOpenCheckout" class="btn btn-primary btn-lg" type="button" disabled>
+        Cerrar Pedido
+      </button>
+    </aside>
+  </main>
+
+  <section class="card live-strip">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong>Pedidos en curso (Cocina)</strong>
+      <span style="font-size:0.85rem;color:var(--muted);">Se actualiza automáticamente cuando cocina marca Listo</span>
+    </div>
+    <div id="liveOrdersRow" class="live-orders-row"></div>
+  </section>
+
+  <!-- Modal selector rápido de variante (1 toque) -->
+  <div id="variantModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="variantModalTitle" style="margin:0;">Elegir opción</h3>
+        <button id="closeVariantModal" class="btn btn-secondary btn-sm" type="button">Cerrar</button>
+      </div>
+      <div id="variantModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal Cerrar Pedido (muestra Total final y cobro) -->
+  <div id="checkoutModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:500px;">
+      <div class="modal-header">
+        <h3 style="margin:0;">Cerrar Pedido</h3>
+        <button id="closeCheckoutModal" class="btn btn-secondary btn-sm" type="button">Volver</button>
+      </div>
+
+      <div class="checkout-total-banner">
+        <div>
+          <div style="font-size:0.82rem;opacity:0.8;text-transform:uppercase;">Total a cobrar</div>
+          <div id="checkoutItemCount" style="font-size:0.9rem;opacity:0.9;">0 productos</div>
+        </div>
+        <div id="checkoutTotalAmount" class="checkout-total-amount">$0</div>
+      </div>
+
+      <div id="checkoutSummaryList" style="max-height:130px;overflow-y:auto;margin-bottom:12px;font-size:0.9rem;border:1px solid var(--border);border-radius:9px;padding:8px 10px;background:var(--surface-alt);"></div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
         <input id="customerName" class="input" type="text" placeholder="Nombre cliente (opcional)" />
         <div class="segmented">
           <button type="button" class="seg-btn active" data-order-type="mostrador">Mostrador</button>
@@ -52,18 +113,12 @@
         </div>
       </div>
 
-      <div id="cartItems" class="cart-items">
-        <div style="color:var(--muted);text-align:center;padding:24px 8px;">
-          Tocá un producto para sumarlo al pedido.
-        </div>
+      <div style="margin-bottom:10px;">
+        <div class="section-label" style="margin-bottom:4px;">Nota general para cocina</div>
+        <input id="orderNotes" class="input" type="text" placeholder="Ej. Retira en 15 min, servilletas..." />
       </div>
 
-      <div>
-        <div class="section-label" style="margin-bottom:4px;">Nota general del pedido</div>
-        <input id="orderNotes" class="input" type="text" placeholder="Ej. Retira 21:30, cubiertos..." />
-      </div>
-
-      <div>
+      <div style="margin-bottom:10px;">
         <div class="section-label" style="margin-bottom:6px;">Medio de pago</div>
         <div class="segmented-4" id="paymentButtons">
           <button type="button" class="seg-btn active" data-pay="efectivo">Efectivo</button>
@@ -73,24 +128,24 @@
         </div>
       </div>
 
-      <div id="cashBox" style="background:var(--surface-alt);padding:9px;border-radius:9px;border:1px solid var(--border);">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-          <label for="cashReceived" style="font-size:0.86rem;font-weight:600;">Paga con:</label>
-          <input id="cashReceived" class="input" type="number" min="0" step="100" style="width:150px;" placeholder="Exacto" />
+      <div id="cashBox" style="background:var(--surface-alt);padding:10px;border-radius:9px;border:1px solid var(--border);margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+          <label for="cashReceived" style="font-size:0.88rem;font-weight:700;">Paga con:</label>
+          <input id="cashReceived" class="input" type="number" min="0" step="100" style="width:160px;" placeholder="Exacto" />
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <button type="button" class="btn btn-secondary btn-sm cash-quick" data-cash="exact">Exacto</button>
           <button type="button" class="btn btn-secondary btn-sm cash-quick" data-cash="10000">$10.000</button>
           <button type="button" class="btn btn-secondary btn-sm cash-quick" data-cash="20000">$20.000</button>
           <button type="button" class="btn btn-secondary btn-sm cash-quick" data-cash="50000">$50.000</button>
         </div>
-        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.95rem;">
+        <div style="display:flex;justify-content:space-between;font-weight:800;font-size:1rem;">
           <span>Vuelto:</span>
           <span id="changePreview" style="color:var(--success);">$0</span>
         </div>
       </div>
 
-      <div id="mixedBox" style="display:none;background:var(--surface-alt);padding:9px;border-radius:9px;border:1px solid var(--border);">
+      <div id="mixedBox" style="display:none;background:var(--surface-alt);padding:10px;border-radius:9px;border:1px solid var(--border);margin-bottom:12px;">
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
           <div>
             <label style="font-size:0.78rem;font-weight:600;">Efectivo</label>
@@ -108,24 +163,11 @@
         <div id="mixDiffLabel" style="font-size:0.82rem;margin-top:6px;font-weight:600;"></div>
       </div>
 
-      <div class="total-row">
-        <span>Total</span>
-        <span id="cartTotal">$0</span>
-      </div>
-
-      <button id="btnConfirmOrder" class="btn btn-primary btn-lg" type="button" disabled>
+      <button id="btnConfirmOrder" class="btn btn-success btn-lg" style="width:100%;" type="button">
         Confirmar y Enviar a Cocina
       </button>
-    </aside>
-  </main>
-
-  <section class="card live-strip">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <strong>Seguimiento en vivo de pedidos activos (Cocina)</strong>
-      <span style="font-size:0.85rem;color:var(--muted);">Se actualiza automáticamente cuando cocina marca Listo</span>
     </div>
-    <div id="liveOrdersRow" class="live-orders-row"></div>
-  </section>
+  </div>
 
   <!-- Modal aclaraciones por ítem -->
   <div id="noteModal" class="modal-backdrop hidden">
@@ -137,7 +179,7 @@
       <div class="section-label">Aclaraciones rápidas</div>
       <div id="quickNoteChips" class="quick-note-chips"></div>
       <div class="section-label" style="margin-bottom:6px;">Nota personalizada</div>
-      <input id="customItemNote" class="input" type="text" placeholder="Ej. Poco chimichurri, sin pimienta..." />
+      <input id="customItemNote" class="input" type="text" placeholder="Ej. Sin mayonesa, bien tostado..." />
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
         <button id="saveItemNote" class="btn btn-primary" type="button">Guardar aclaración</button>
       </div>
@@ -154,7 +196,7 @@
       <div id="ticketPreview" class="ticket-preview print-area"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
         <button id="btnPrintTicket" class="btn btn-secondary" type="button">Imprimir Comanda</button>
-        <button id="btnNewOrderModal" class="btn btn-primary" type="button">Listo / Nuevo pedido</button>
+        <button id="btnNewOrderModal" class="btn btn-primary" type="button">Nuevo Pedido</button>
       </div>
     </div>
   </div>

@@ -9,15 +9,16 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-badge">GESTIÓN</span>
-      <span>Stock, Cierre de Caja y Menú</span>
+      <span class="brand-badge">ADMIN</span>
+      <span>Perfil Administrador</span>
     </div>
     <nav class="nav-links">
-      <a href="/" class="nav-link">Caja</a>
+      <a href="/" class="nav-link">Nuevos Pedidos</a>
       <a href="/cocina.html" class="nav-link">Cocina (KDS)</a>
-      <a href="/admin.html" class="nav-link active">Stock, Cierre y Menú</a>
+      <a href="/admin.html" class="nav-link active">Perfil Admin 🔒</a>
     </nav>
     <div class="topbar-right">
+      <button id="btnAdminLock" class="btn btn-ghost btn-sm hidden" type="button">Cerrar Admin</button>
       <button id="btnWifiModal" class="btn btn-ghost btn-sm" type="button">Conectar Cocina (WiFi)</button>
       <div id="sseStatus" class="sse-pill">
         <span class="sse-dot"></span>
@@ -26,7 +27,49 @@
     </div>
   </header>
 
-  <main class="admin-wrap">
+  <section id="pinGate" class="pin-gate-wrap">
+    <div class="card pin-card">
+      <h2 style="margin:0 0 6px;">Perfil Administrador</h2>
+      <p style="margin:0;color:var(--muted);font-size:0.9rem;">
+        Ingresá el PIN numérico para modificar precios, menú o ver cierres de caja.
+      </p>
+      <form id="pinForm">
+        <input
+          id="pinInput"
+          class="input pin-display"
+          type="password"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="••••"
+          autocomplete="off"
+          required
+        />
+        <div class="pin-keypad" id="pinKeypad">
+          <button type="button" class="pin-key" data-digit="1">1</button>
+          <button type="button" class="pin-key" data-digit="2">2</button>
+          <button type="button" class="pin-key" data-digit="3">3</button>
+          <button type="button" class="pin-key" data-digit="4">4</button>
+          <button type="button" class="pin-key" data-digit="5">5</button>
+          <button type="button" class="pin-key" data-digit="6">6</button>
+          <button type="button" class="pin-key" data-digit="7">7</button>
+          <button type="button" class="pin-key" data-digit="8">8</button>
+          <button type="button" class="pin-key" data-digit="9">9</button>
+          <button type="button" class="pin-key" data-action="clear">C</button>
+          <button type="button" class="pin-key" data-digit="0">0</button>
+          <button type="button" class="pin-key" data-action="back">⌫</button>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Ingresar como Admin</button>
+      </form>
+      <div style="margin-top:12px;font-size:0.82rem;color:var(--muted);">
+        PIN inicial por defecto: <strong>1234</strong> (podés cambiarlo adentro).
+      </div>
+      <div style="margin-top:10px;">
+        <a href="/" style="color:var(--primary);font-weight:600;text-decoration:none;">← Volver a Nuevos Pedidos (Caja)</a>
+      </div>
+    </div>
+  </section>
+
+  <main id="adminMain" class="admin-wrap hidden">
     <div class="tabs-bar" id="adminTabs">
       <button type="button" class="tab-btn active" data-tab="cash">Cierre de Caja y Ventas</button>
       <button type="button" class="tab-btn" data-tab="stock">Stock del Turno</button>
@@ -231,6 +274,21 @@
           </div>
           <div id="quickNotesAdminList" class="quick-note-chips"></div>
         </div>
+
+        <div class="card panel-pad">
+          <h3 style="margin-top:0;">Seguridad — PIN de Administrador</h3>
+          <form id="changePinForm" style="display:flex;flex-direction:column;gap:8px;">
+            <div>
+              <label class="field-label">PIN actual</label>
+              <input id="currentPinInput" class="input" type="password" inputmode="numeric" required />
+            </div>
+            <div>
+              <label class="field-label">Nuevo PIN (4 a 8 dígitos)</label>
+              <input id="newPinInput" class="input" type="password" inputmode="numeric" pattern="\d{4,8}" required />
+            </div>
+            <button type="submit" class="btn btn-secondary">Cambiar PIN Admin</button>
+          </form>
+        </div>
       </div>
     </section>
   </main>
@@ -257,7 +315,26 @@
 
         <div>
           <label class="field-label">Descripción corta</label>
-          <input id="prodDesc" class="input" placeholder="Ej. Al horno con condimento" />
+          <input id="prodDesc" class="input" placeholder="Ej. Medallón de carne, queso cheddar..." />
+        </div>
+
+        <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--surface-alt);">
+          <label class="field-label">Imagen del producto (para la grilla de Caja)</label>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <img id="prodImgPreview" src="/assets/hamburguesa.svg" alt="Vista previa" class="admin-thumb" style="width:60px;height:60px;" />
+            <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:6px;">
+              <input id="prodImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+              <select id="prodImagePreset" class="select">
+                <option value="">-- O elegir ilustración por rubro --</option>
+                <option value="/assets/hamburguesa.svg">Ilustración Hamburguesa</option>
+                <option value="/assets/pancho.svg">Ilustración Pancho</option>
+                <option value="/assets/papas.svg">Ilustración Papas Fritas</option>
+                <option value="/assets/pizza.svg">Ilustración Pizza</option>
+                <option value="/assets/bebida.svg">Ilustración Bebida</option>
+              </select>
+              <input type="hidden" id="prodImageUrl" />
+            </div>
+          </div>
         </div>
 
         <div class="form-grid">
