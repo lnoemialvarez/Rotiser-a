@@ -54,7 +54,7 @@ test('API HTTP y sincronización SSE en tiempo real entre Caja y Cocina', async 
 
     const catRes = await requestJson(baseUrl, 'GET', '/api/catalog');
     assert.equal(catRes.status, 200);
-    const burger = catRes.data.products.find((p) => p.name === 'Hamburguesa Clásica');
+    const burger = catRes.data.products.find((p) => p.name === 'Hamburguesa Normal');
     assert.ok(burger);
     const variantId = burger.variants[0].id;
 
@@ -89,7 +89,7 @@ test('API HTTP y sincronización SSE en tiempo real entre Caja y Cocina', async 
     assert.equal(csvRes.status, 200);
     const csvText = await csvRes.text();
     assert.ok(csvText.includes('Sofía'));
-    assert.ok(csvText.includes('Hamburguesa Clásica'));
+    assert.ok(csvText.includes('Hamburguesa Normal'));
   } finally {
     sseAbort.abort();
     await app.closeAll();
@@ -117,7 +117,9 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
       '/assets/pancho.svg',
       '/assets/papas.svg',
       '/assets/pizza.svg',
+      '/assets/empanada.svg',
       '/assets/bebida.svg',
+      '/assets/cerveza.svg',
     ];
     for (const route of staticRoutes) {
       const res = await fetch(`${baseUrl}${route}`);
@@ -128,7 +130,7 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
     const traversal = await fetch(`${baseUrl}/../package.json`);
     assert.ok(traversal.status === 403 || traversal.status === 404);
 
-    // Verificar PIN Admin y cambio de PIN
+    // Verificar PIN Admin
     const badPin = await requestJson(baseUrl, 'POST', '/api/admin/verify-pin', {
       pin: '9999',
     });

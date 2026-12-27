@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from '../src/store.js';
 
-test('Catálogo de 5 rubros, PIN Admin, ventas con fracciones/combos, stock, cocina y cierre', () => {
+test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina y cierre', () => {
   const store = createStore(':memory:');
   try {
     const catalog = store.getCatalog();
     assert.deepEqual(
       catalog.categories.map((c) => c.name),
-      ['Hamburguesas', 'Panchos', 'Papas fritas', 'Pizzas', 'Bebidas']
+      ['Hamburguesas', 'Panchos', 'Papas fritas', 'Pizzas', 'Empanadas', 'Gaseosas', 'Cervezas']
     );
-    assert.ok(catalog.products.length >= 14);
-    assert.ok(catalog.quickNotes.length >= 5);
+    assert.ok(catalog.products.length >= 40);
+    assert.ok(catalog.quickNotes.length >= 6);
 
     // Verificar PIN Admin inicial y cambio de PIN
     assert.equal(store.verifyAdminPin('1234'), true);
@@ -20,30 +20,20 @@ test('Catálogo de 5 rubros, PIN Admin, ventas con fracciones/combos, stock, coc
     assert.equal(store.verifyAdminPin('4321'), true);
     assert.equal(store.verifyAdminPin('1234'), false);
 
-    const burger = catalog.products.find((p) => p.name === 'Hamburguesa Clásica');
-    const pizza = catalog.products.find((p) => p.name === 'Pizza Muzzarella');
-    const papas = catalog.products.find((p) => p.name === 'Papas Fritas Clásicas');
-    const bebida = catalog.products.find((p) => p.name === 'Gaseosa 500ml');
-    assert.ok(burger && pizza && papas && bebida);
-    assert.equal(burger.image_url, '/assets/hamburguesa.svg');
+    const burgerKym = catalog.products.find((p) => p.name === 'Hamburguesa KyM');
+    const muzza = catalog.products.find((p) => p.name === 'Muzza');
+    const empanadaCarne = catalog.products.find((p) => p.name === 'Empanadas de Carne');
+    const lataQuilmes = catalog.products.find((p) => p.name === 'Lata Quilmes');
+    assert.ok(burgerKym && muzza && empanadaCarne && lataQuilmes);
+    assert.equal(burgerKym.image_url, '/assets/hamburguesa.svg');
+    assert.equal(empanadaCarne.image_url, '/assets/empanada.svg');
+    assert.equal(lataQuilmes.image_url, '/assets/cerveza.svg');
 
-    // Crear un combo desde Admin
-    const comboCat = catalog.categories.find((c) => c.name === 'Hamburguesas');
-    const combo = store.createProduct({
-      categoryId: comboCat.id,
-      name: 'Combo Burger + Papas + Gaseosa',
-      isCombo: true,
-      imageUrl: '/assets/hamburguesa.svg',
-      variants: [{ name: 'Única', price: 11000, stockMultiplier: 1 }],
-      comboItems: [
-        { componentProductId: burger.id, quantity: 1 },
-        { componentProductId: papas.id, quantity: 1 },
-        { componentProductId: bebida.id, quantity: 1 },
-      ],
-    });
-
-    const burgerDoble = burger.variants.find((v) => v.name === 'Doble');
-    const pizzaChica = pizza.variants.find((v) => v.name.startsWith('Chica'));
+    const burgerDoble = burgerKym.variants.find((v) => v.name === 'Doble');
+    const mediaDocena = empanadaCarne.variants.find((v) => v.name === '1/2 Docena');
+    assert.equal(burgerDoble.price, 9000);
+    assert.equal(mediaDocena.price, 6000);
+    assert.equal(muzza.variants[0].price, 9900);
 
     store.openCashSession({ openingAmount: 10000, notes: 'Turno noche' });
 
@@ -55,41 +45,38 @@ test('Catálogo de 5 rubros, PIN Admin, ventas con fracciones/combos, stock, coc
       notes: 'Llamar fuerte',
       items: [
         { variantId: burgerDoble.id, quantity: 1, notes: 'Sin cebolla' },
-        { variantId: pizzaChica.id, quantity: 1, notes: 'Bien cocida' },
+        { variantId: mediaDocena.id, quantity: 1, notes: 'Bien cocidas' },
       ],
     });
 
     assert.equal(order1.order_number, 1);
-    assert.equal(order1.total, 8500 + 7500);
-    assert.equal(order1.change_given, 4000);
+    assert.equal(order1.total, 9000 + 6000);
+    assert.equal(order1.change_given, 5000);
     assert.equal(order1.kitchen_status, 'pending');
 
-    // Stock: burger 30 - 1 = 29; pizza 20 - 0.5 = 19.5
+    // Stock: burgerKym 25 - 1 = 24; empanadaCarne 60 - 6 = 54
     let updatedCatalog = store.getCatalog();
-    assert.equal(updatedCatalog.products.find((p) => p.id === burger.id).stock_qty, 29);
-    assert.equal(updatedCatalog.products.find((p) => p.id === pizza.id).stock_qty, 19.5);
+    assert.equal(updatedCatalog.products.find((p) => p.id === burgerKym.id).stock_qty, 24);
+    assert.equal(updatedCatalog.products.find((p) => p.id === empanadaCarne.id).stock_qty, 54);
 
-    // Venta de combo con pago mixto
+    // Venta con pago mixto
     const order2 = store.createOrder({
       customerName: 'Laura',
       orderType: 'retiro',
       paymentMethod: 'mixto',
-      paymentDetails: { efectivo: 5000, transferencia: 6000, tarjeta: 0 },
-      items: [{ variantId: combo.variants[0].id, quantity: 1, notes: 'Aderezos aparte' }],
+      paymentDetails: { efectivo: 5000, transferencia: 7900, tarjeta: 0 },
+      items: [
+        { variantId: muzza.variants[0].id, quantity: 1, notes: '' },
+        { variantId: lataQuilmes.variants[0].id, quantity: 1, notes: '' },
+      ],
     });
     assert.equal(order2.order_number, 2);
-    assert.equal(order2.total, 11000);
-
-    // Combo descontó 1 burger (29->28), 1 papas (35->34) y 1 bebida (40->39)
-    updatedCatalog = store.getCatalog();
-    assert.equal(updatedCatalog.products.find((p) => p.id === burger.id).stock_qty, 28);
-    assert.equal(updatedCatalog.products.find((p) => p.id === papas.id).stock_qty, 34);
-    assert.equal(updatedCatalog.products.find((p) => p.id === bebida.id).stock_qty, 39);
+    assert.equal(order2.total, 9900 + 3000);
 
     // Resumen de cocina consolidado
     const kitchen = store.getKitchenSummary();
     assert.equal(kitchen.counts.pending, 2);
-    assert.ok(kitchen.prepSummary.some((x) => x.label.includes('Hamburguesa Clásica')));
+    assert.ok(kitchen.prepSummary.some((x) => x.label.includes('Hamburguesa KyM')));
 
     // Transiciones de estado en cocina
     const prepOrder = store.updateKitchenStatus(order1.id, 'preparing');
@@ -103,13 +90,13 @@ test('Catálogo de 5 rubros, PIN Admin, ventas con fracciones/combos, stock, coc
     assert.throws(() => store.cancelOrder(order2.id), /ya estaba anulado/);
 
     updatedCatalog = store.getCatalog();
-    assert.equal(updatedCatalog.products.find((p) => p.id === burger.id).stock_qty, 29);
-    assert.equal(updatedCatalog.products.find((p) => p.id === papas.id).stock_qty, 35);
+    assert.equal(updatedCatalog.products.find((p) => p.id === muzza.id).stock_qty, 20);
+    assert.equal(updatedCatalog.products.find((p) => p.id === lataQuilmes.id).stock_qty, 24);
 
-    // Cierre de caja: apertura 10000 + order1 efectivo 16000 = 26000
-    const closed = store.closeCashSession({ countedCash: 26000, notes: 'Todo ok' });
-    assert.equal(closed.summary.totalSales, 16000);
-    assert.equal(closed.summary.expectedCash, 26000);
+    // Cierre de caja: apertura 10000 + order1 efectivo 15000 = 25000
+    const closed = store.closeCashSession({ countedCash: 25000, notes: 'Todo ok' });
+    assert.equal(closed.summary.totalSales, 15000);
+    assert.equal(closed.summary.expectedCash, 25000);
     assert.equal(closed.summary.difference, 0);
     assert.equal(closed.summary.cancelledCount, 1);
   } finally {

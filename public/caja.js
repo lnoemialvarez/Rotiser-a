@@ -16,6 +16,9 @@ const CATEGORY_FALLBACK_IMG = {
   panchos: '/assets/pancho.svg',
   'papas fritas': '/assets/papas.svg',
   pizzas: '/assets/pizza.svg',
+  empanadas: '/assets/empanada.svg',
+  gaseosas: '/assets/bebida.svg',
+  cervezas: '/assets/cerveza.svg',
   bebidas: '/assets/bebida.svg',
 };
 
@@ -188,22 +191,80 @@ function handleProductTap(productId) {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product || !product.variants.length) return;
 
-  if (product.variants.length === 1) {
+  const isBurger =
+    product.category_name === 'Hamburguesas' && product.name !== 'Extra Medallón';
+  const isFries =
+    product.category_name === 'Papas fritas' && !product.name.startsWith('Extra ');
+
+  const extraMedallon = isBurger
+    ? state.products.find((p) => p.name === 'Extra Medallón' && p.variants.length)
+    : null;
+  const friesExtras = isFries
+    ? ['Extra Aderezos', 'Extra Condimentadas']
+        .map((n) => state.products.find((p) => p.name === n && p.variants.length))
+        .filter(Boolean)
+    : [];
+
+  if (product.variants.length === 1 && !extraMedallon && friesExtras.length === 0) {
     addToCart(product.id, product.variants[0].id);
     return;
   }
 
   el.variantModalTitle.textContent = product.name;
-  el.variantModalBody.innerHTML = product.variants
-    .map(
-      (v) => `
-      <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}">
-        <span>${escapeHtml(v.name)}</span>
-        <span style="color:var(--primary);">${formatMoney(v.price)}</span>
+  const descHtml = product.description
+    ? `<p style="margin:0 0 10px;color:var(--muted);font-size:0.9rem;">${escapeHtml(product.description)}</p>`
+    : '';
+
+  if (friesExtras.length > 0 && product.variants.length === 1) {
+    const baseVar = product.variants[0];
+    const extrasHtml = friesExtras
+      .map(
+        (ex) => `
+        <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;cursor:pointer;background:var(--surface-alt);">
+          <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
+            <input type="checkbox" class="extra-prod-chk" data-ex-prod="${ex.id}" data-ex-var="${ex.variants[0].id}" />
+            ${escapeHtml(ex.name.replace('Extra ', 'Con '))}
+          </span>
+          <strong style="color:var(--primary);">+${formatMoney(ex.variants[0].price)}</strong>
+        </label>`
+      )
+      .join('');
+
+    el.variantModalBody.innerHTML = `
+      ${descHtml}
+      ${extrasHtml}
+      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
+        Agregar (${formatMoney(baseVar.price)})
       </button>
-    `
-    )
-    .join('');
+    `;
+    el.variantModal.classList.remove('hidden');
+    return;
+  }
+
+  const extraBurgerHtml = extraMedallon
+    ? `
+      <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-top:6px;cursor:pointer;background:var(--surface-alt);">
+        <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
+          <input type="checkbox" class="extra-prod-chk" data-ex-prod="${extraMedallon.id}" data-ex-var="${extraMedallon.variants[0].id}" />
+          + Extra Medallón
+        </span>
+        <strong style="color:var(--primary);">+${formatMoney(extraMedallon.variants[0].price)}</strong>
+      </label>`
+    : '';
+
+  el.variantModalBody.innerHTML =
+    descHtml +
+    product.variants
+      .map(
+        (v) => `
+        <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}">
+          <span>${escapeHtml(v.name)}</span>
+          <span style="color:var(--primary);">${formatMoney(v.price)}</span>
+        </button>
+      `
+      )
+      .join('') +
+    extraBurgerHtml;
   el.variantModal.classList.remove('hidden');
 }
 
@@ -453,6 +514,9 @@ el.variantModalBody.addEventListener('click', (ev) => {
   const btn = ev.target.closest('[data-pick-var]');
   if (!btn) return;
   addToCart(btn.dataset.pickProd, btn.dataset.pickVar);
+  el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((chk) => {
+    addToCart(chk.dataset.exProd, chk.dataset.exVar);
+  });
   el.variantModal.classList.add('hidden');
 });
 
