@@ -146,10 +146,10 @@ function renderOrders() {
         `;
       } else if (order.kitchen_status === 'ready') {
         actionsHtml = `
-          <button type="button" class="btn btn-secondary btn-sm" data-order-id="${order.id}" data-next="preparing" title="Volver">←</button>
-          <button type="button" class="btn btn-secondary" style="flex:1;" data-order-id="${order.id}" data-next="delivered">
-            Entregado / Retirar de pantalla
-          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-order-id="${order.id}" data-next="preparing" title="Volver a preparación">←</button>
+          <span style="flex:1;text-align:center;font-weight:700;color:var(--success);font-size:0.9rem;align-self:center;">
+            ✓ Listo — Entrega Caja
+          </span>
         `;
       }
 

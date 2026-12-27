@@ -149,6 +149,17 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
     assert.equal(addAderezo.status, 201);
     assert.equal(addAderezo.data.note.note_group, 'aderezo');
 
+    // Verificar y alternar configuración de comanda vía HTTP
+    const getSettings = await requestJson(baseUrl, 'GET', '/api/settings');
+    assert.equal(getSettings.status, 200);
+    assert.equal(getSettings.data.comandaEnabled, false);
+
+    const putSettings = await requestJson(baseUrl, 'PUT', '/api/settings', {
+      comandaEnabled: true,
+    });
+    assert.equal(putSettings.status, 200);
+    assert.equal(putSettings.data.comandaEnabled, true);
+
     // Subir imagen de prueba (PNG 1x1) y verificar que se sirva
     const tinyPngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

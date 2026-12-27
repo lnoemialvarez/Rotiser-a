@@ -114,7 +114,7 @@ export function createStore(dbPath, options = {}) {
       .prepare('SELECT * FROM quick_notes WHERE active = 1 ORDER BY sort_order, id')
       .all();
 
-    return { categories, products: enrichedProducts, quickNotes };
+    return { categories, products: enrichedProducts, quickNotes, settings: getSettings() };
   }
 
   function createCategory({ name, sortOrder = 0 }) {
@@ -550,7 +550,20 @@ export function createStore(dbPath, options = {}) {
           throw new AppError('Una de las variantes seleccionadas no existe o está inactiva.');
         }
 
-        const subtotal = Math.round(variant.price * qty * 100) / 100;
+        const extraVariantIds = Array.isArray(line.extraVariantIds)
+          ? line.extraVariantIds.map(Number).filter(Boolean)
+          : [];
+        let extrasUnitPrice = 0;
+        for (const exVarId of extraVariantIds) {
+          const exVar = getVariant.get(exVarId);
+          if (!exVar) {
+            throw new AppError('Uno de los adicionales seleccionados no existe o está inactivo.');
+          }
+          extrasUnitPrice += exVar.price;
+        }
+
+        const effectiveUnitPrice = Math.round((variant.price + extrasUnitPrice) * 100) / 100;
+        const subtotal = Math.round(effectiveUnitPrice * qty * 100) / 100;
         total += subtotal;
 
         const comboComponents = variant.is_combo
@@ -563,7 +576,7 @@ export function createStore(dbPath, options = {}) {
           productName: variant.product_name,
           variantName: variant.name,
           quantity: qty,
-          unitPrice: variant.price,
+          unitPrice: effectiveUnitPrice,
           subtotal,
           stockMultiplier: variant.stock_multiplier,
           trackStock: Boolean(variant.track_stock),
@@ -1076,6 +1089,25 @@ export function createStore(dbPath, options = {}) {
     return `\uFEFF${rows.join('\n')}`;
   }
 
+  function getSettings() {
+    const comandaRow = db
+      .prepare("SELECT value FROM settings WHERE key = 'comanda_enabled'")
+      .get();
+    return {
+      comandaEnabled: comandaRow?.value === '1',
+    };
+  }
+
+  function updateSettings(payload = {}) {
+    if (payload.comandaEnabled !== undefined) {
+      const val = payload.comandaEnabled ? '1' : '0';
+      db.prepare(
+        "INSERT INTO settings (key, value) VALUES ('comanda_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).run(val);
+    }
+    return getSettings();
+  }
+
   function verifyAdminPin(pin) {
     const row = db.prepare("SELECT value FROM settings WHERE key = 'admin_pin'").get();
     const expected = row ? row.value : '1234';
@@ -1122,6 +1154,8 @@ export function createStore(dbPath, options = {}) {
     cancelOrder,
     getKitchenSummary,
     exportDailyCsv,
+    getSettings,
+    updateSettings,
     verifyAdminPin,
     updateAdminPin,
     close,

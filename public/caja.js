@@ -5,6 +5,7 @@ import {
   formatQty,
   formatTime,
   STATUS_LABELS,
+  PAYMENT_LABELS,
   showToast,
   connectSse,
   setupWifiModal,
@@ -26,9 +27,10 @@ const state = {
   categories: [],
   products: [],
   quickNotes: [],
+  comandaEnabled: false,
   selectedCategoryId: 'all',
   search: '',
-  cart: [], // { uid, productId, variantId, productName, variantName, price, quantity, notes }
+  cart: [], // { uid, productId, variantId, productName, variantName, price, quantity, notes, extraVariantIds }
   orderType: 'mostrador',
   paymentMethod: 'efectivo',
   editingNoteUid: null,
@@ -44,6 +46,9 @@ const el = {
   btnOpenCheckout: document.getElementById('btnOpenCheckout'),
   btnClearCart: document.getElementById('btnClearCart'),
   liveOrdersRow: document.getElementById('liveOrdersRow'),
+  orderDetailModal: document.getElementById('orderDetailModal'),
+  orderDetailTitle: document.getElementById('orderDetailTitle'),
+  orderDetailBody: document.getElementById('orderDetailBody'),
   variantModal: document.getElementById('variantModal'),
   variantModalTitle: document.getElementById('variantModalTitle'),
   variantModalBody: document.getElementById('variantModalBody'),
@@ -59,7 +64,6 @@ const el = {
   mixedBox: document.getElementById('mixedBox'),
   mixEfectivo: document.getElementById('mixEfectivo'),
   mixTransferencia: document.getElementById('mixTransferencia'),
-  mixTarjeta: document.getElementById('mixTarjeta'),
   mixDiffLabel: document.getElementById('mixDiffLabel'),
   btnConfirmOrder: document.getElementById('btnConfirmOrder'),
   noteModal: document.getElementById('noteModal'),
@@ -114,9 +118,16 @@ function renderCategories() {
   el.categoryPills.innerHTML = pills.join('');
 }
 
+function isFriesExtraProduct(p) {
+  const cat = (p.category_name || '').toLowerCase();
+  const name = (p.name || '').toLowerCase();
+  return cat.includes('papa') && name.startsWith('extra ');
+}
+
 function renderProducts() {
   const q = state.search.trim().toLowerCase();
   const filtered = state.products.filter((p) => {
+    if (isFriesExtraProduct(p)) return false;
     const matchCat =
       state.selectedCategoryId === 'all' ||
       String(p.category_id) === String(state.selectedCategoryId);
@@ -157,7 +168,7 @@ function renderProducts() {
     .join('');
 }
 
-function addToCart(productId, variantId, initialNotes = '') {
+function addToCart(productId, variantId, optionsOrNotes = '') {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product) return;
   const variant = product.variants.find((v) => v.id === Number(variantId));
@@ -167,9 +178,21 @@ function addToCart(productId, variantId, initialNotes = '') {
     showToast(`Atención: "${product.name}" figura sin stock.`, true);
   }
 
-  const cleanNotes = String(initialNotes || '').trim();
+  const opts =
+    typeof optionsOrNotes === 'string' ? { notes: optionsOrNotes } : optionsOrNotes || {};
+  const cleanNotes = String(opts.notes || '').trim();
+  const extraPrice = Number(opts.extraPrice || 0);
+  const extraVariantIds = Array.isArray(opts.extraVariantIds)
+    ? opts.extraVariantIds.map(Number).filter(Boolean)
+    : [];
+  const unitPrice = Math.round((variant.price + extraPrice) * 100) / 100;
+  const extrasKey = extraVariantIds.join(',');
+
   const existing = state.cart.find(
-    (item) => item.variantId === variant.id && item.notes === cleanNotes
+    (item) =>
+      item.variantId === variant.id &&
+      item.notes === cleanNotes &&
+      (item.extraVariantIds || []).join(',') === extrasKey
   );
   if (existing) {
     existing.quantity += 1;
@@ -180,9 +203,10 @@ function addToCart(productId, variantId, initialNotes = '') {
       variantId: variant.id,
       productName: product.name,
       variantName: variant.name,
-      price: variant.price,
+      price: unitPrice,
       quantity: 1,
       notes: cleanNotes,
+      extraVariantIds,
     });
   }
   renderCart();
@@ -243,45 +267,43 @@ function buildIncludedModifiersHtml() {
     .join('');
 }
 
+function findFriesExtra(keyword) {
+  return state.products.find((p) => {
+    const cat = (p.category_name || '').toLowerCase();
+    const name = (p.name || '').toLowerCase();
+    return cat.includes('papa') && name.includes(keyword) && p.variants.length > 0;
+  });
+}
+
 function handleProductTap(productId) {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product || !product.variants.length) return;
 
-  if (product.name === 'Extra Aderezos' || product.name === 'Extra Condimentadas') {
-    const group = product.name === 'Extra Aderezos' ? 'aderezo' : 'condimento';
-    const baseVar = product.variants[0];
-    el.variantModalTitle.textContent = `${product.name} (${formatMoney(baseVar.price)})`;
-    el.variantModalBody.innerHTML = `
-      ${buildChipSelectorHtml(group)}
-      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-pick-standalone-extra="1" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}" data-extra-group="${group}">
-        Agregar al pedido (${formatMoney(baseVar.price)})
-      </button>
-    `;
-    el.variantModal.classList.remove('hidden');
-    return;
-  }
+  const catLower = (product.category_name || '').toLowerCase();
+  const nameLower = (product.name || '').toLowerCase();
 
-  const isBurger =
-    product.category_name === 'Hamburguesas' && product.name !== 'Extra Medallón';
-  const isPancho = product.category_name === 'Panchos';
-  const isFries =
-    product.category_name === 'Papas fritas' && !product.name.startsWith('Extra ');
+  const isBurger = catLower.includes('hamburguesa') && nameLower !== 'extra medallón';
+  const isPancho = catLower.includes('pancho');
+  const isFries = catLower.includes('papa') && !nameLower.startsWith('extra ');
 
   const extraMedallon = isBurger
-    ? state.products.find((p) => p.name === 'Extra Medallón' && p.variants.length)
+    ? state.products.find(
+        (p) => p.name.toLowerCase() === 'extra medallón' && p.variants.length
+      )
     : null;
   const friesExtras = isFries
-    ? ['Extra Aderezos', 'Extra Condimentadas']
-        .map((n) => state.products.find((p) => p.name === n && p.variants.length))
-        .filter(Boolean)
+    ? [
+        { prod: findFriesExtra('aderezo'), group: 'aderezo', title: 'Con Aderezos' },
+        { prod: findFriesExtra('condiment'), group: 'condimento', title: 'Condimentadas' },
+      ].filter((x) => x.prod)
     : [];
 
   if (
     product.variants.length === 1 &&
     !isBurger &&
     !isPancho &&
-    !extraMedallon &&
-    friesExtras.length === 0
+    !isFries &&
+    !extraMedallon
   ) {
     addToCart(product.id, product.variants[0].id);
     return;
@@ -292,19 +314,34 @@ function handleProductTap(productId) {
     ? `<p style="margin:0 0 10px;color:var(--muted);font-size:0.9rem;">${escapeHtml(product.description)}</p>`
     : '';
 
-  if (friesExtras.length > 0 && product.variants.length === 1) {
-    const baseVar = product.variants[0];
+  if (isFries) {
+    const defaultVar = product.variants[0];
+    const variantSelectorHtml =
+      product.variants.length > 1
+        ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(product.variants.length, 2)}, 1fr);gap:8px;margin-bottom:10px;">
+            ${product.variants
+              .map(
+                (v, idx) => `
+              <button type="button" class="variant-picker-btn modal-var-option ${idx === 0 ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
+                <span>${escapeHtml(v.name)}</span>
+                <span style="color:var(--primary);">${formatMoney(v.price)}</span>
+              </button>`
+              )
+              .join('')}
+          </div>`
+        : '';
+
     const extrasHtml = friesExtras
-      .map((ex) => {
-        const group = ex.name === 'Extra Aderezos' ? 'aderezo' : 'condimento';
+      .map(({ prod, group, title }) => {
+        const exVar = prod.variants[0];
         return `
           <div style="border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--surface-alt);overflow:hidden;">
             <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;cursor:pointer;">
               <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
-                <input type="checkbox" class="extra-prod-chk" data-ex-prod="${ex.id}" data-ex-var="${ex.variants[0].id}" data-ex-price="${ex.variants[0].price}" data-ex-group="${group}" />
-                ${escapeHtml(ex.name.replace('Extra ', 'Con '))}
+                <input type="checkbox" class="extra-prod-chk" data-merge-extra="1" data-extra-title="${escapeHtml(title)}" data-ex-prod="${prod.id}" data-ex-var="${exVar.id}" data-ex-price="${exVar.price}" data-ex-group="${group}" />
+                ${escapeHtml(title)}
               </span>
-              <strong style="color:var(--primary);">+${formatMoney(ex.variants[0].price)}</strong>
+              <strong style="color:var(--primary);">+${formatMoney(exVar.price)}</strong>
             </label>
             <div class="extra-subpanel" style="display:none;" data-subpanel-group="${group}">
               ${buildChipSelectorHtml(group)}
@@ -313,11 +350,14 @@ function handleProductTap(productId) {
       })
       .join('');
 
+    const fallbackModHtml = extrasHtml || buildIncludedModifiersHtml();
+
     el.variantModalBody.innerHTML = `
       ${descHtml}
-      ${extrasHtml}
-      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-base-price="${baseVar.price}" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
-        Agregar (${formatMoney(baseVar.price)})
+      ${variantSelectorHtml}
+      ${fallbackModHtml}
+      <button type="button" id="btnAddModalItem" class="btn btn-primary btn-lg" style="width:100%;margin-top:8px;" data-base-price="${defaultVar.price}" data-pick-prod="${product.id}" data-pick-var="${defaultVar.id}" ${extrasHtml ? '' : 'data-collect-included-mods="1"'}>
+        Agregar (${formatMoney(defaultVar.price)})
       </button>
     `;
     el.variantModal.classList.remove('hidden');
@@ -355,7 +395,7 @@ function handleProductTap(productId) {
         ${product.variants
           .map(
             (v, idx) => `
-          <button type="button" class="variant-picker-btn burger-var-option ${idx === 0 ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
+          <button type="button" class="variant-picker-btn modal-var-option ${idx === 0 ? 'active' : ''}" style="margin-bottom:0;" data-var-id="${v.id}" data-var-price="${v.price}">
             <span>${escapeHtml(v.name)}</span>
             <span style="color:var(--primary);">${formatMoney(v.price)}</span>
           </button>
@@ -450,9 +490,7 @@ function updatePaymentPreviews() {
     }
   } else if (state.paymentMethod === 'mixto') {
     const sum =
-      Number(el.mixEfectivo.value || 0) +
-      Number(el.mixTransferencia.value || 0) +
-      Number(el.mixTarjeta.value || 0);
+      Number(el.mixEfectivo.value || 0) + Number(el.mixTransferencia.value || 0);
     const diff = Math.round((total - sum) * 100) / 100;
     if (Math.abs(diff) <= 0.01) {
       el.mixDiffLabel.textContent = 'Monto completo cubierto.';
@@ -555,15 +593,91 @@ function renderLiveOrders() {
         <div style="font-size:0.82rem;color:var(--muted);">
           ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems
         </div>
-        ${
-          o.kitchen_status === 'ready'
-            ? `<button type="button" class="btn btn-success btn-sm" data-deliver-id="${o.id}">Marcar Entregado</button>`
-            : ''
-        }
+        <div style="display:flex;gap:6px;margin-top:2px;">
+          <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-detail-id="${o.id}">Ver detalle</button>
+          ${
+            o.kitchen_status === 'ready'
+              ? `<button type="button" class="btn btn-success btn-sm" style="flex:1;" data-deliver-id="${o.id}">Entregado</button>`
+              : ''
+          }
+        </div>
       </div>
     `
     )
     .join('');
+}
+
+function openOrderDetail(orderId) {
+  const order = state.liveOrders.find((o) => o.id === Number(orderId));
+  if (!order) return;
+
+  const badgeClass = {
+    pending: 'badge-low',
+    preparing: 'badge-info',
+    ready: 'badge-ok',
+  };
+
+  el.orderDetailTitle.textContent = `Pedido #${order.order_number}`;
+  const itemsHtml = order.items
+    .map((it) => {
+      const varTxt =
+        it.variant_name === 'Única' || it.variant_name === 'Combo completo'
+          ? ''
+          : ` (${escapeHtml(it.variant_name)})`;
+      return `
+        <div style="padding:8px 0;border-bottom:1px dashed var(--border);">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <strong>${it.quantity}x ${escapeHtml(it.product_name)}${varTxt}</strong>
+            <strong>${formatMoney(it.subtotal)}</strong>
+          </div>
+          ${it.notes ? `<div class="cart-item-note" style="margin-top:4px;">${escapeHtml(it.notes)}</div>` : ''}
+        </div>
+      `;
+    })
+    .join('');
+
+  el.orderDetailBody.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <div>
+        <div><strong>Cliente:</strong> ${order.customer_name ? escapeHtml(order.customer_name) : 'Mostrador'}</div>
+        <div style="font-size:0.86rem;color:var(--muted);">
+          ${formatTime(order.created_at)} · ${order.order_type === 'retiro' ? 'Para retirar' : 'Mostrador'} · ${PAYMENT_LABELS[order.payment_method] || order.payment_method}
+        </div>
+      </div>
+      <span class="badge ${badgeClass[order.kitchen_status] || 'badge-info'}" style="font-size:0.9rem;">
+        ${STATUS_LABELS[order.kitchen_status] || order.kitchen_status}
+      </span>
+    </div>
+
+    <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:4px 12px;margin-bottom:10px;">
+      ${itemsHtml}
+    </div>
+
+    ${
+      order.notes
+        ? `<div class="kds-order-note" style="margin-bottom:10px;">Nota pedido: ${escapeHtml(order.notes)}</div>`
+        : ''
+    }
+
+    <div class="total-row" style="margin-bottom:12px;">
+      <span>Total</span>
+      <span>${formatMoney(order.total)}</span>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+      ${
+        state.comandaEnabled
+          ? `<button type="button" class="btn btn-secondary" data-modal-comanda="${order.id}">Ver Comanda</button>`
+          : ''
+      }
+      ${
+        order.kitchen_status === 'ready'
+          ? `<button type="button" class="btn btn-success" data-modal-deliver="${order.id}">Marcar Entregado</button>`
+          : ''
+      }
+    </div>
+  `;
+  el.orderDetailModal.classList.remove('hidden');
 }
 
 async function loadCatalog() {
@@ -571,6 +685,9 @@ async function loadCatalog() {
   state.categories = data.categories;
   state.products = data.products;
   state.quickNotes = data.quickNotes;
+  if (data.settings) {
+    state.comandaEnabled = Boolean(data.settings.comandaEnabled);
+  }
   renderCategories();
   renderProducts();
 }
@@ -593,6 +710,7 @@ async function confirmOrder() {
       variantId: c.variantId,
       quantity: c.quantity,
       notes: c.notes,
+      extraVariantIds: c.extraVariantIds || [],
     })),
   };
 
@@ -603,7 +721,6 @@ async function confirmOrder() {
     payload.paymentDetails = {
       efectivo: Number(el.mixEfectivo.value || 0),
       transferencia: Number(el.mixTransferencia.value || 0),
-      tarjeta: Number(el.mixTarjeta.value || 0),
     };
   }
 
@@ -619,11 +736,12 @@ async function confirmOrder() {
     el.cashReceived.value = '';
     el.mixEfectivo.value = '0';
     el.mixTransferencia.value = '0';
-    el.mixTarjeta.value = '0';
     renderCart();
 
-    el.ticketPreview.textContent = buildTicketText(order);
-    el.ticketModal.classList.remove('hidden');
+    if (state.comandaEnabled) {
+      el.ticketPreview.textContent = buildTicketText(order);
+      el.ticketModal.classList.remove('hidden');
+    }
 
     await Promise.all([loadCatalog(), loadLiveOrders()]);
   } catch (err) {
@@ -691,15 +809,15 @@ el.variantModalBody.addEventListener('change', (ev) => {
 });
 
 el.variantModalBody.addEventListener('click', (ev) => {
-  const burgerOpt = ev.target.closest('.burger-var-option');
-  if (burgerOpt) {
-    el.variantModalBody.querySelectorAll('.burger-var-option').forEach((b) =>
-      b.classList.toggle('active', b === burgerOpt)
+  const varOpt = ev.target.closest('.modal-var-option');
+  if (varOpt) {
+    el.variantModalBody.querySelectorAll('.modal-var-option').forEach((b) =>
+      b.classList.toggle('active', b === varOpt)
     );
     const addBtn = document.getElementById('btnAddModalItem');
     if (addBtn) {
-      addBtn.dataset.pickVar = burgerOpt.dataset.varId;
-      addBtn.dataset.basePrice = burgerOpt.dataset.varPrice;
+      addBtn.dataset.pickVar = varOpt.dataset.varId;
+      addBtn.dataset.basePrice = varOpt.dataset.varPrice;
       updateModalAddButtonPrice();
     }
     return;
@@ -755,7 +873,11 @@ el.variantModalBody.addEventListener('click', (ev) => {
     itemNotes = parts.join(' | ');
   }
 
-  addToCart(btn.dataset.pickProd, btn.dataset.pickVar, itemNotes);
+  const mergedExtraNotes = [];
+  const mergedExtraVariantIds = [];
+  let mergedExtraPrice = 0;
+  const separateExtras = [];
+
   el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((chk) => {
     const group = chk.dataset.exGroup;
     let extraNote = '';
@@ -765,8 +887,36 @@ el.variantModalBody.addEventListener('click', (ev) => {
       ).map((c) => c.dataset.chipLabel);
       extraNote = selected.join(', ');
     }
-    addToCart(chk.dataset.exProd, chk.dataset.exVar, extraNote);
+
+    if (chk.dataset.mergeExtra) {
+      const exPrice = Number(chk.dataset.exPrice || 0);
+      mergedExtraPrice += exPrice;
+      mergedExtraVariantIds.push(Number(chk.dataset.exVar));
+      const label = chk.dataset.extraTitle || 'Extra';
+      mergedExtraNotes.push(
+        extraNote
+          ? `${label} (+${formatMoney(exPrice)}): ${extraNote}`
+          : `${label} (+${formatMoney(exPrice)})`
+      );
+    } else {
+      separateExtras.push({
+        prodId: chk.dataset.exProd,
+        varId: chk.dataset.exVar,
+        notes: extraNote,
+      });
+    }
   });
+
+  const combinedNotes = [itemNotes, ...mergedExtraNotes].filter(Boolean).join(' | ');
+  addToCart(btn.dataset.pickProd, btn.dataset.pickVar, {
+    notes: combinedNotes,
+    extraPrice: mergedExtraPrice,
+    extraVariantIds: mergedExtraVariantIds,
+  });
+
+  for (const ex of separateExtras) {
+    addToCart(ex.prodId, ex.varId, ex.notes);
+  }
   el.variantModal.classList.add('hidden');
 });
 
@@ -833,7 +983,7 @@ document.querySelectorAll('.cash-quick').forEach((btn) => {
   });
 });
 
-[el.cashReceived, el.mixEfectivo, el.mixTransferencia, el.mixTarjeta].forEach((input) =>
+[el.cashReceived, el.mixEfectivo, el.mixTransferencia].forEach((input) =>
   input.addEventListener('input', updatePaymentPreviews)
 );
 
@@ -872,18 +1022,50 @@ document.getElementById('btnPrintTicket').addEventListener('click', () => {
   window.print();
 });
 
-el.liveOrdersRow.addEventListener('click', async (ev) => {
-  const btn = ev.target.closest('[data-deliver-id]');
-  if (!btn) return;
+async function markOrderDelivered(orderId) {
   try {
-    await api(`/api/orders/${btn.dataset.deliverId}/status`, {
+    await api(`/api/orders/${orderId}/status`, {
       method: 'PATCH',
       body: { status: 'delivered' },
     });
     showToast('Pedido marcado como entregado');
+    el.orderDetailModal.classList.add('hidden');
     loadLiveOrders();
   } catch (err) {
     showToast(err.message, true);
+  }
+}
+
+el.liveOrdersRow.addEventListener('click', (ev) => {
+  const detailBtn = ev.target.closest('[data-detail-id]');
+  if (detailBtn) {
+    openOrderDetail(detailBtn.dataset.detailId);
+    return;
+  }
+  const deliverBtn = ev.target.closest('[data-deliver-id]');
+  if (deliverBtn) {
+    markOrderDelivered(deliverBtn.dataset.deliverId);
+  }
+});
+
+document.getElementById('closeOrderDetailModal').addEventListener('click', () => {
+  el.orderDetailModal.classList.add('hidden');
+});
+
+el.orderDetailBody.addEventListener('click', (ev) => {
+  const deliverBtn = ev.target.closest('[data-modal-deliver]');
+  if (deliverBtn) {
+    markOrderDelivered(deliverBtn.dataset.modalDeliver);
+    return;
+  }
+  const comandaBtn = ev.target.closest('[data-modal-comanda]');
+  if (comandaBtn) {
+    const order = state.liveOrders.find((o) => o.id === Number(comandaBtn.dataset.modalComanda));
+    if (order) {
+      el.orderDetailModal.classList.add('hidden');
+      el.ticketPreview.textContent = buildTicketText(order);
+      el.ticketModal.classList.remove('hidden');
+    }
   }
 });
 
@@ -907,6 +1089,11 @@ connectSse({
   },
   'stock:updated': () => loadCatalog(),
   'catalog:updated': () => loadCatalog(),
+  'settings:updated': (s) => {
+    if (s && s.comandaEnabled !== undefined) {
+      state.comandaEnabled = Boolean(s.comandaEnabled);
+    }
+  },
 });
 
 Promise.all([loadCatalog(), loadLiveOrders()]).catch((err) =>
