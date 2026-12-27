@@ -1,0 +1,16 @@
+# Base de datos local y respaldos
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Dependencias y logs
+node_modules/
+npm-debug.log*
+*.log
+
+# Archivos temporales y del sistema
+.DS_Store
+Thumbs.db
+tmp/
