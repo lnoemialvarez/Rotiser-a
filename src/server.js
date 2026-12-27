@@ -203,6 +203,17 @@ export function createAppServer(options = {}) {
       return sendJson(res, 200, result);
     }
 
+    if (method === 'GET' && pathname === '/api/settings') {
+      return sendJson(res, 200, store.getSettings());
+    }
+
+    if (method === 'PUT' && pathname === '/api/settings') {
+      const body = await readJsonBody(req);
+      const settings = store.updateSettings(body);
+      broadcast('settings:updated', settings);
+      return sendJson(res, 200, settings);
+    }
+
     if (method === 'POST' && pathname === '/api/upload-image') {
       const body = await readJsonBody(req, 5 * 1024 * 1024);
       const dataUrl = String(body.dataUrl || '');

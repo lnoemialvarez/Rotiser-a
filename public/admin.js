@@ -126,7 +126,7 @@ async function loadCashSummary() {
   `;
 
   el.paymentBreakdown.innerHTML = `
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;">
       <div style="padding:10px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);">
         <div class="kpi-label">Efectivo</div>
         <strong style="font-size:1.1rem;">${formatMoney(summary.byPayment.efectivo)}</strong>
@@ -134,10 +134,6 @@ async function loadCashSummary() {
       <div style="padding:10px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);">
         <div class="kpi-label">Transferencia</div>
         <strong style="font-size:1.1rem;">${formatMoney(summary.byPayment.transferencia)}</strong>
-      </div>
-      <div style="padding:10px;background:var(--surface-alt);border-radius:8px;border:1px solid var(--border);">
-        <div class="kpi-label">Tarjeta</div>
-        <strong style="font-size:1.1rem;">${formatMoney(summary.byPayment.tarjeta)}</strong>
       </div>
     </div>
   `;
@@ -379,6 +375,10 @@ async function loadHistory() {
 async function loadMenuView() {
   const catalog = await api('/api/catalog?includeInactive=1');
   state.catalog = catalog;
+  const comandaToggle = document.getElementById('toggleComandaEnabled');
+  if (comandaToggle && catalog.settings) {
+    comandaToggle.checked = Boolean(catalog.settings.comandaEnabled);
+  }
 
   el.menuTableBody.innerHTML = catalog.products
     .map((p) => {
@@ -777,6 +777,20 @@ el.prodImageFile.addEventListener('change', () => {
     }
   };
   reader.readAsDataURL(file);
+});
+
+document.getElementById('toggleComandaEnabled')?.addEventListener('change', async (ev) => {
+  const comandaEnabled = ev.target.checked;
+  try {
+    await api('/api/settings', {
+      method: 'PUT',
+      body: { comandaEnabled },
+    });
+    showToast(comandaEnabled ? 'Comanda activada en Caja' : 'Comanda desactivada en Caja');
+  } catch (err) {
+    ev.target.checked = !comandaEnabled;
+    showToast(err.message, true);
+  }
 });
 
 document.getElementById('changePinForm').addEventListener('submit', async (ev) => {

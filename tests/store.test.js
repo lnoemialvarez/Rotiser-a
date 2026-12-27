@@ -16,6 +16,18 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     const customAderezo = store.createQuickNote('Barbacoa', 'aderezo');
     assert.equal(customAderezo.note_group, 'aderezo');
 
+    // Configuración de comanda desactivada por defecto y modificable
+    assert.equal(catalog.settings.comandaEnabled, false);
+    assert.equal(store.updateSettings({ comandaEnabled: true }).comandaEnabled, true);
+    assert.equal(store.getSettings().comandaEnabled, true);
+    store.updateSettings({ comandaEnabled: false });
+
+    // Verificar papas con extras integrados al precio y nota
+    const papas = catalog.products.find((p) => p.name === 'Porción de Papas');
+    const extraAd = catalog.products.find((p) => p.name === 'Extra Aderezos');
+    const extraCond = catalog.products.find((p) => p.name === 'Extra Condimentadas');
+    assert.ok(papas && extraAd && extraCond);
+
     // Verificar PIN Admin inicial y cambio de PIN
     assert.equal(store.verifyAdminPin('1234'), true);
     assert.equal(store.verifyAdminPin('0000'), false);
@@ -44,17 +56,25 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
       customerName: 'Martín',
       orderType: 'mostrador',
       paymentMethod: 'efectivo',
-      cashReceived: 20000,
+      cashReceived: 25000,
       notes: 'Llamar fuerte',
       items: [
         { variantId: burgerDoble.id, quantity: 1, notes: 'Sin cebolla' },
         { variantId: mediaDocena.id, quantity: 1, notes: 'Bien cocidas' },
+        {
+          variantId: papas.variants[0].id,
+          quantity: 1,
+          extraVariantIds: [extraAd.variants[0].id, extraCond.variants[0].id],
+          notes: 'Aderezos (+$500): Mayonesa | Condimentadas (+$300): Orégano',
+        },
       ],
     });
 
     assert.equal(order1.order_number, 1);
-    assert.equal(order1.total, 9000 + 6000);
-    assert.equal(order1.change_given, 5000);
+    assert.equal(order1.total, 9000 + 6000 + 7700);
+    assert.equal(order1.items[2].unit_price, 7700);
+    assert.ok(order1.items[2].notes.includes('Mayonesa'));
+    assert.equal(order1.change_given, 2300);
     assert.equal(order1.kitchen_status, 'pending');
 
     // Stock: burgerKym 25 - 1 = 24; empanadaCarne 60 - 6 = 54
@@ -96,10 +116,10 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.equal(updatedCatalog.products.find((p) => p.id === muzza.id).stock_qty, 20);
     assert.equal(updatedCatalog.products.find((p) => p.id === lataQuilmes.id).stock_qty, 24);
 
-    // Cierre de caja: apertura 10000 + order1 efectivo 15000 = 25000
-    const closed = store.closeCashSession({ countedCash: 25000, notes: 'Todo ok' });
-    assert.equal(closed.summary.totalSales, 15000);
-    assert.equal(closed.summary.expectedCash, 25000);
+    // Cierre de caja: apertura 10000 + order1 efectivo 22700 = 32700
+    const closed = store.closeCashSession({ countedCash: 32700, notes: 'Todo ok' });
+    assert.equal(closed.summary.totalSales, 22700);
+    assert.equal(closed.summary.expectedCash, 32700);
     assert.equal(closed.summary.difference, 0);
     assert.equal(closed.summary.cancelledCount, 1);
   } finally {

@@ -48,6 +48,9 @@ export function seedInitialData(db) {
   db.prepare(
     "INSERT OR IGNORE INTO settings (key, value) VALUES ('admin_pin', '1234')"
   ).run();
+  db.prepare(
+    "INSERT OR IGNORE INTO settings (key, value) VALUES ('comanda_enabled', '0')"
+  ).run();
 
   const menuVersionRow = db
     .prepare("SELECT value FROM settings WHERE key = 'menu_version'")
