@@ -54,6 +54,53 @@ function ensureNotesCleanup(db) {
   ).run();
 }
 
+function ensureHeladosCategory(db) {
+  const seeded = db
+    .prepare("SELECT value FROM settings WHERE key = 'helados_seeded_v1'")
+    .get();
+  if (seeded?.value === '1') return;
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO categories (name, sort_order, active) VALUES ('Helados', 8, 1)
+    ON CONFLICT(name) DO UPDATE SET sort_order = 8, active = 1
+  `).run();
+  const cat = db.prepare("SELECT id FROM categories WHERE name = 'Helados'").get();
+
+  const existingProds = db
+    .prepare('SELECT COUNT(*) AS count FROM products WHERE category_id = ?')
+    .get(cat.id).count;
+
+  if (existingProds === 0) {
+    const insertProduct = db.prepare(`
+      INSERT INTO products (
+        category_id, name, description, track_stock, stock_qty,
+        low_stock_threshold, unit_label, image_url, is_combo, active, created_at
+      ) VALUES (?, ?, ?, 1, ?, ?, ?, '/assets/helado.svg', 0, 1, ?)
+    `);
+    const insertVariant = db.prepare(`
+      INSERT INTO product_variants (
+        product_id, name, price, stock_multiplier, sort_order, active
+      ) VALUES (?, 'Única', ?, 1, 1, 1)
+    `);
+    const helados = [
+      ['Palito de Agua', 'Editable desde Admin', 1500, 30, 5, 'unidad'],
+      ['Palito Bombón', 'Editable desde Admin', 2200, 30, 5, 'unidad'],
+      ['Helado 1/4 Kg', 'Editable desde Admin', 4500, 20, 4, 'pote'],
+      ['Helado 1/2 Kg', 'Editable desde Admin', 8000, 20, 4, 'pote'],
+      ['Helado 1 Kg', 'Editable desde Admin', 14500, 15, 3, 'pote'],
+    ];
+    for (const [name, desc, price, stockQty, low, unit] of helados) {
+      const res = insertProduct.run(cat.id, name, desc, stockQty, low, unit, now);
+      insertVariant.run(Number(res.lastInsertRowid), price);
+    }
+  }
+
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES ('helados_seeded_v1', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run();
+}
+
 /**
  * Carga el menú oficial de la roticería (Menú K&M), completamente editable desde Admin.
  * @param {import('node:sqlite').DatabaseSync} db
@@ -72,6 +119,7 @@ export function seedInitialData(db) {
   if (menuVersionRow?.value === 'kym_v1') {
     ensureGroupedQuickNotes(db);
     ensureNotesCleanup(db);
+    ensureHeladosCategory(db);
     return;
   }
 
@@ -438,6 +486,7 @@ export function seedInitialData(db) {
 
     ensureGroupedQuickNotes(db);
     ensureNotesCleanup(db);
+    ensureHeladosCategory(db);
 
     db.prepare(
       "INSERT INTO settings (key, value) VALUES ('menu_version', 'kym_v1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"

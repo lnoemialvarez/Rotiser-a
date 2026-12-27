@@ -4,7 +4,7 @@ import { seedInitialData } from './seed.js';
 const KITCHEN_TRANSITIONS = new Set(['pending', 'preparing', 'ready', 'delivered']);
 const PAYMENT_METHODS = new Set(['efectivo', 'transferencia', 'tarjeta', 'mixto']);
 const ORDER_TYPES = new Set(['mostrador', 'retiro']);
-const BEVERAGE_CATEGORIES = new Set(['gaseosas', 'cervezas', 'bebidas']);
+const NON_KITCHEN_CATEGORIES = new Set(['gaseosas', 'cervezas', 'bebidas', 'helados']);
 
 /**
  * Error de validación o regla de negocio con código HTTP asociado.
@@ -911,7 +911,7 @@ export function createStore(dbPath, options = {}) {
       .map((order) => ({
         ...order,
         items: order.items.filter(
-          (item) => !BEVERAGE_CATEGORIES.has((item.category_name || '').toLowerCase())
+          (item) => !NON_KITCHEN_CATEGORIES.has((item.category_name || '').trim().toLowerCase())
         ),
       }))
       .filter((order) => order.items.length > 0);

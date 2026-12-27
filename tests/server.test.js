@@ -120,6 +120,7 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
       '/assets/empanada.svg',
       '/assets/bebida.svg',
       '/assets/cerveza.svg',
+      '/assets/helado.svg',
     ];
     for (const route of staticRoutes) {
       const res = await fetch(`${baseUrl}${route}`);

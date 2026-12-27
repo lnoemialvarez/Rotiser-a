@@ -21,7 +21,16 @@ const CATEGORY_FALLBACK_IMG = {
   gaseosas: '/assets/bebida.svg',
   cervezas: '/assets/cerveza.svg',
   bebidas: '/assets/bebida.svg',
+  helados: '/assets/helado.svg',
 };
+
+const NON_KITCHEN_CATEGORIES = new Set(['gaseosas', 'cervezas', 'bebidas', 'helados']);
+
+function orderNeedsKitchen(order) {
+  return (order.items || []).some(
+    (it) => !NON_KITCHEN_CATEGORIES.has((it.category_name || '').trim().toLowerCase())
+  );
+}
 
 const state = {
   categories: [],
@@ -630,11 +639,17 @@ function renderLiveOrders() {
         o.order_type === 'mostrador'
           ? ` · ${deliveredCount}/${o.items.length} entreg.`
           : '';
+      const needsKitchen = orderNeedsKitchen(o);
+      const canDeliver = !needsKitchen || o.kitchen_status === 'ready';
+      const statusBadge = !needsKitchen
+        ? '<span class="badge badge-ok">Entrega Caja</span>'
+        : `<span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>`;
+
       return `
       <div class="mini-order-pill">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong>#${o.order_number} ${o.customer_name ? `· ${escapeHtml(o.customer_name)}` : ''}</strong>
-          <span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>
+          ${statusBadge}
         </div>
         <div style="font-size:0.82rem;color:var(--muted);">
           ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems${mostradorProgress}
@@ -642,7 +657,7 @@ function renderLiveOrders() {
         <div style="display:flex;gap:6px;margin-top:2px;">
           <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-detail-id="${o.id}">Ver detalle</button>
           ${
-            o.kitchen_status === 'ready'
+            canDeliver
               ? `<button type="button" class="btn btn-success btn-sm" style="flex:1;" data-deliver-id="${o.id}">Entregado</button>`
               : ''
           }
@@ -732,7 +747,7 @@ function openOrderDetail(orderId) {
           : ''
       }
       ${
-        order.kitchen_status === 'ready'
+        !orderNeedsKitchen(order) || order.kitchen_status === 'ready'
           ? `<button type="button" class="btn btn-success" data-modal-deliver="${order.id}">Marcar Entregado</button>`
           : ''
       }
