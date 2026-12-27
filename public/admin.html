@@ -267,12 +267,17 @@
         </div>
 
         <div class="card panel-pad">
-          <h3 style="margin-top:0;">Aclaraciones rápidas para cocina</h3>
-          <div style="display:flex;gap:8px;margin-bottom:10px;">
-            <input id="newQuickNoteInput" class="input" type="text" placeholder="Ej. Doble queso, Sin pimienta..." />
+          <h3 style="margin-top:0;">Aderezos, Condimentos y Aclaraciones rápidas</h3>
+          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+            <select id="newQuickNoteGroup" class="select" style="width:auto;min-width:160px;">
+              <option value="aderezo">Aderezo</option>
+              <option value="condimento">Condimento</option>
+              <option value="general">Aclaración general</option>
+            </select>
+            <input id="newQuickNoteInput" class="input" style="flex:1;min-width:180px;" type="text" placeholder="Ej. Barbacoa, Provenzal, Sin sal..." />
             <button id="btnAddQuickNote" class="btn btn-primary" type="button">Agregar</button>
           </div>
-          <div id="quickNotesAdminList" class="quick-note-chips"></div>
+          <div id="quickNotesAdminList" style="display:flex;flex-direction:column;gap:10px;"></div>
         </div>
 
         <div class="card panel-pad">

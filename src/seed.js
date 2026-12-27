@@ -1,4 +1,46 @@
 /**
+ * Carga las listas iniciales de aderezos, condimentos y aclaraciones si aún no existen.
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+function ensureGroupedQuickNotes(db) {
+  const seeded = db
+    .prepare("SELECT value FROM settings WHERE key = 'extras_notes_seeded'")
+    .get();
+  if (seeded?.value === '1') return;
+
+  const upsertNote = db.prepare(`
+    INSERT INTO quick_notes (label, note_group, sort_order, active)
+    VALUES (?, ?, ?, 1)
+    ON CONFLICT(label) DO UPDATE SET note_group = excluded.note_group, active = 1
+  `);
+
+  const aderezos = [
+    'Mayonesa',
+    'Ketchup',
+    'Mostaza',
+    'Picante',
+    'Salsa Golf',
+    'Salsa KyM',
+    'Chimichurri',
+  ];
+  aderezos.forEach((label, idx) => upsertNote.run(label, 'aderezo', idx + 1));
+
+  const condimentos = [
+    'Pimienta',
+    'Ajo',
+    'Orégano',
+    'Ají molido',
+    'Provenzal',
+    'Pimentón',
+  ];
+  condimentos.forEach((label, idx) => upsertNote.run(label, 'condimento', idx + 1));
+
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES ('extras_notes_seeded', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run();
+}
+
+/**
  * Carga el menú oficial de la roticería (Menú K&M), completamente editable desde Admin.
  * @param {import('node:sqlite').DatabaseSync} db
  */
@@ -11,6 +53,7 @@ export function seedInitialData(db) {
     .prepare("SELECT value FROM settings WHERE key = 'menu_version'")
     .get();
   if (menuVersionRow?.value === 'kym_v1') {
+    ensureGroupedQuickNotes(db);
     return;
   }
 
@@ -363,20 +406,21 @@ export function seedInitialData(db) {
     }
 
     const insertNote = db.prepare(
-      `INSERT INTO quick_notes (label, sort_order, active) VALUES (?, ?, 1)
-       ON CONFLICT(label) DO UPDATE SET sort_order = excluded.sort_order, active = 1`
+      `INSERT INTO quick_notes (label, note_group, sort_order, active) VALUES (?, 'general', ?, 1)
+       ON CONFLICT(label) DO UPDATE SET note_group = 'general', sort_order = excluded.sort_order, active = 1`
     );
     const notes = [
       'Sin sal',
       'Con salsa KyM',
       'Sin salsa KyM',
-      'Condimentadas',
+      'Sin cebolla',
       'Sin aderezos',
       'Aderezos aparte',
-      'Sin cebolla',
       'Para llevar',
     ];
     notes.forEach((label, idx) => insertNote.run(label, idx + 1));
+
+    ensureGroupedQuickNotes(db);
 
     db.prepare(
       "INSERT INTO settings (key, value) VALUES ('menu_version', 'kym_v1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"

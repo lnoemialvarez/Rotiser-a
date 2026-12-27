@@ -157,7 +157,7 @@ function renderProducts() {
     .join('');
 }
 
-function addToCart(productId, variantId) {
+function addToCart(productId, variantId, initialNotes = '') {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product) return;
   const variant = product.variants.find((v) => v.id === Number(variantId));
@@ -167,8 +167,9 @@ function addToCart(productId, variantId) {
     showToast(`Atención: "${product.name}" figura sin stock.`, true);
   }
 
+  const cleanNotes = String(initialNotes || '').trim();
   const existing = state.cart.find(
-    (item) => item.variantId === variant.id && !item.notes
+    (item) => item.variantId === variant.id && item.notes === cleanNotes
   );
   if (existing) {
     existing.quantity += 1;
@@ -181,15 +182,58 @@ function addToCart(productId, variantId) {
       variantName: variant.name,
       price: variant.price,
       quantity: 1,
-      notes: '',
+      notes: cleanNotes,
     });
   }
   renderCart();
 }
 
+function getNotesByGroup(group) {
+  return state.quickNotes.filter((q) => (q.note_group || 'general') === group);
+}
+
+function buildChipSelectorHtml(group, labelPrefix = '') {
+  const list = getNotesByGroup(group);
+  if (list.length === 0) return '';
+  const quickAction =
+    group === 'condimento'
+      ? '<button type="button" class="chip-btn chip-preset-classic" data-preset="classic">Mix clásico</button>'
+      : '<button type="button" class="chip-btn chip-preset-all" data-preset="all">Todos</button>';
+  return `
+    <div class="extra-chips-box" data-group="${group}" style="padding:8px 10px 10px;border-top:1px dashed var(--border);">
+      <div style="font-size:0.78rem;font-weight:700;color:var(--muted);margin-bottom:6px;">
+        ${escapeHtml(labelPrefix)}Seleccioná opciones:
+      </div>
+      <div class="quick-note-chips" style="margin:0;">
+        ${quickAction}
+        ${list
+          .map(
+            (n) =>
+              `<button type="button" class="chip-btn extra-option-chip" data-chip-group="${group}" data-chip-label="${escapeHtml(n.label)}">${escapeHtml(n.label)}</button>`
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
 function handleProductTap(productId) {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product || !product.variants.length) return;
+
+  if (product.name === 'Extra Aderezos' || product.name === 'Extra Condimentadas') {
+    const group = product.name === 'Extra Aderezos' ? 'aderezo' : 'condimento';
+    const baseVar = product.variants[0];
+    el.variantModalTitle.textContent = `${product.name} (${formatMoney(baseVar.price)})`;
+    el.variantModalBody.innerHTML = `
+      ${buildChipSelectorHtml(group)}
+      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-pick-standalone-extra="1" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}" data-extra-group="${group}">
+        Agregar al pedido (${formatMoney(baseVar.price)})
+      </button>
+    `;
+    el.variantModal.classList.remove('hidden');
+    return;
+  }
 
   const isBurger =
     product.category_name === 'Hamburguesas' && product.name !== 'Extra Medallón';
@@ -218,22 +262,28 @@ function handleProductTap(productId) {
   if (friesExtras.length > 0 && product.variants.length === 1) {
     const baseVar = product.variants[0];
     const extrasHtml = friesExtras
-      .map(
-        (ex) => `
-        <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;cursor:pointer;background:var(--surface-alt);">
-          <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
-            <input type="checkbox" class="extra-prod-chk" data-ex-prod="${ex.id}" data-ex-var="${ex.variants[0].id}" />
-            ${escapeHtml(ex.name.replace('Extra ', 'Con '))}
-          </span>
-          <strong style="color:var(--primary);">+${formatMoney(ex.variants[0].price)}</strong>
-        </label>`
-      )
+      .map((ex) => {
+        const group = ex.name === 'Extra Aderezos' ? 'aderezo' : 'condimento';
+        return `
+          <div style="border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--surface-alt);overflow:hidden;">
+            <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;cursor:pointer;">
+              <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
+                <input type="checkbox" class="extra-prod-chk" data-ex-prod="${ex.id}" data-ex-var="${ex.variants[0].id}" data-ex-price="${ex.variants[0].price}" data-ex-group="${group}" />
+                ${escapeHtml(ex.name.replace('Extra ', 'Con '))}
+              </span>
+              <strong style="color:var(--primary);">+${formatMoney(ex.variants[0].price)}</strong>
+            </label>
+            <div class="extra-subpanel" style="display:none;" data-subpanel-group="${group}">
+              ${buildChipSelectorHtml(group)}
+            </div>
+          </div>`;
+      })
       .join('');
 
     el.variantModalBody.innerHTML = `
       ${descHtml}
       ${extrasHtml}
-      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
+      <button type="button" id="btnAddFriesWithExtras" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;" data-base-price="${baseVar.price}" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}">
         Agregar (${formatMoney(baseVar.price)})
       </button>
     `;
@@ -245,7 +295,7 @@ function handleProductTap(productId) {
     ? `
       <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-top:6px;cursor:pointer;background:var(--surface-alt);">
         <span style="display:flex;align-items:center;gap:8px;font-weight:600;">
-          <input type="checkbox" class="extra-prod-chk" data-ex-prod="${extraMedallon.id}" data-ex-var="${extraMedallon.variants[0].id}" />
+          <input type="checkbox" class="extra-prod-chk" data-ex-prod="${extraMedallon.id}" data-ex-var="${extraMedallon.variants[0].id}" data-ex-price="${extraMedallon.variants[0].price}" />
           + Extra Medallón
         </span>
         <strong style="color:var(--primary);">+${formatMoney(extraMedallon.variants[0].price)}</strong>
@@ -375,11 +425,30 @@ function openNoteModal(uid) {
       .filter(Boolean)
   );
 
-  el.quickNoteChips.innerHTML = state.quickNotes
-    .map(
-      (qn) =>
-        `<button type="button" class="chip-btn ${activeTokens.has(qn.label) ? 'active' : ''}" data-note-label="${escapeHtml(qn.label)}">${escapeHtml(qn.label)}</button>`
-    )
+  const groups = [
+    { key: 'aderezo', title: 'Aderezos' },
+    { key: 'condimento', title: 'Condimentos' },
+    { key: 'general', title: 'Aclaraciones' },
+  ];
+
+  el.quickNoteChips.innerHTML = groups
+    .map((g) => {
+      const items = getNotesByGroup(g.key);
+      if (items.length === 0) return '';
+      return `
+        <div style="width:100%;margin-bottom:6px;">
+          <div style="font-size:0.78rem;font-weight:700;color:var(--muted);margin-bottom:4px;">${g.title}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${items
+              .map(
+                (qn) =>
+                  `<button type="button" class="chip-btn ${activeTokens.has(qn.label) ? 'active' : ''}" data-note-label="${escapeHtml(qn.label)}">${escapeHtml(qn.label)}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    })
     .join('');
 
   const quickSet = new Set(state.quickNotes.map((q) => q.label));
@@ -510,12 +579,75 @@ el.productGrid.addEventListener('click', (ev) => {
   handleProductTap(tile.dataset.productId);
 });
 
+el.variantModalBody.addEventListener('change', (ev) => {
+  const chk = ev.target.closest('.extra-prod-chk');
+  if (!chk) return;
+  const group = chk.dataset.exGroup;
+  if (group) {
+    const subpanel = el.variantModalBody.querySelector(
+      `[data-subpanel-group="${group}"]`
+    );
+    if (subpanel) {
+      subpanel.style.display = chk.checked ? 'block' : 'none';
+    }
+  }
+  const addBtn = document.getElementById('btnAddFriesWithExtras');
+  if (addBtn) {
+    let total = Number(addBtn.dataset.basePrice || 0);
+    el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((c) => {
+      total += Number(c.dataset.exPrice || 0);
+    });
+    addBtn.textContent = `Agregar (${formatMoney(total)})`;
+  }
+});
+
 el.variantModalBody.addEventListener('click', (ev) => {
+  const presetBtn = ev.target.closest('[data-preset]');
+  if (presetBtn) {
+    const box = presetBtn.closest('.extra-chips-box');
+    const chips = Array.from(box.querySelectorAll('.extra-option-chip'));
+    if (presetBtn.dataset.preset === 'all') {
+      const anyInactive = chips.some((c) => !c.classList.contains('active'));
+      chips.forEach((c) => c.classList.toggle('active', anyInactive));
+    } else if (presetBtn.dataset.preset === 'classic') {
+      const classicSet = new Set(['Pimienta', 'Ajo', 'Orégano']);
+      chips.forEach((c) =>
+        c.classList.toggle('active', classicSet.has(c.dataset.chipLabel))
+      );
+    }
+    return;
+  }
+
+  const chip = ev.target.closest('.extra-option-chip');
+  if (chip) {
+    chip.classList.toggle('active');
+    return;
+  }
+
   const btn = ev.target.closest('[data-pick-var]');
   if (!btn) return;
+
+  if (btn.dataset.pickStandaloneExtra) {
+    const group = btn.dataset.extraGroup;
+    const selected = Array.from(
+      el.variantModalBody.querySelectorAll(`.extra-option-chip[data-chip-group="${group}"].active`)
+    ).map((c) => c.dataset.chipLabel);
+    addToCart(btn.dataset.pickProd, btn.dataset.pickVar, selected.join(', '));
+    el.variantModal.classList.add('hidden');
+    return;
+  }
+
   addToCart(btn.dataset.pickProd, btn.dataset.pickVar);
   el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((chk) => {
-    addToCart(chk.dataset.exProd, chk.dataset.exVar);
+    const group = chk.dataset.exGroup;
+    let extraNote = '';
+    if (group) {
+      const selected = Array.from(
+        el.variantModalBody.querySelectorAll(`.extra-option-chip[data-chip-group="${group}"].active`)
+      ).map((c) => c.dataset.chipLabel);
+      extraNote = selected.join(', ');
+    }
+    addToCart(chk.dataset.exProd, chk.dataset.exVar, extraNote);
   });
   el.variantModal.classList.add('hidden');
 });

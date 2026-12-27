@@ -141,6 +141,14 @@ test('Archivos estáticos, PIN Admin, subida de imagen y flujo completo de caja'
     });
     assert.equal(goodPin.status, 200);
 
+    // Agregar aderezo y condimento editables vía HTTP
+    const addAderezo = await requestJson(baseUrl, 'POST', '/api/quick-notes', {
+      label: 'Alioli',
+      noteGroup: 'aderezo',
+    });
+    assert.equal(addAderezo.status, 201);
+    assert.equal(addAderezo.data.note.note_group, 'aderezo');
+
     // Subir imagen de prueba (PNG 1x1) y verificar que se sirva
     const tinyPngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
