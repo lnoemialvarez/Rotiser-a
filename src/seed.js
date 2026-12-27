@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 /**
  * Carga las listas iniciales de aderezos, condimentos y aclaraciones si aún no existen.
  * @param {import('node:sqlite').DatabaseSync} db
@@ -101,17 +103,28 @@ function ensureHeladosCategory(db) {
   ).run();
 }
 
+function ensureRoleAuthSettings(db) {
+  const defaults = [
+    ['admin_pin', '1234'],
+    ['caja_pin', '1111'],
+    ['cocina_pin', '2222'],
+    ['comanda_enabled', '0'],
+    ['caja_token', crypto.randomBytes(8).toString('hex')],
+    ['cocina_token', crypto.randomBytes(8).toString('hex')],
+    ['auth_secret', crypto.randomBytes(16).toString('hex')],
+  ];
+  const stmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [k, v] of defaults) {
+    stmt.run(k, v);
+  }
+}
+
 /**
  * Carga el menú oficial de la roticería (Menú K&M), completamente editable desde Admin.
  * @param {import('node:sqlite').DatabaseSync} db
  */
 export function seedInitialData(db) {
-  db.prepare(
-    "INSERT OR IGNORE INTO settings (key, value) VALUES ('admin_pin', '1234')"
-  ).run();
-  db.prepare(
-    "INSERT OR IGNORE INTO settings (key, value) VALUES ('comanda_enabled', '0')"
-  ).run();
+  ensureRoleAuthSettings(db);
 
   const menuVersionRow = db
     .prepare("SELECT value FROM settings WHERE key = 'menu_version'")

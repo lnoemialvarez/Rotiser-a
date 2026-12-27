@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { openDatabase, getLocalDateString } from './db.js';
 import { seedInitialData } from './seed.js';
 
@@ -1160,10 +1161,69 @@ export function createStore(dbPath, options = {}) {
     return getSettings();
   }
 
-  function verifyAdminPin(pin) {
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'admin_pin'").get();
-    const expected = row ? row.value : '1234';
+  function getSettingValue(key, fallback = '') {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? row.value : fallback;
+  }
+
+  function getAuthConfig() {
+    return {
+      adminPin: getSettingValue('admin_pin', '1234'),
+      cajaPin: getSettingValue('caja_pin', '1111'),
+      cocinaPin: getSettingValue('cocina_pin', '2222'),
+      cajaToken: getSettingValue('caja_token', ''),
+      cocinaToken: getSettingValue('cocina_token', ''),
+      authSecret: getSettingValue('auth_secret', 'roticeria-default-secret'),
+    };
+  }
+
+  function verifyRolePin(role, pin) {
+    const cfg = getAuthConfig();
+    const expectedMap = {
+      admin: cfg.adminPin,
+      caja: cfg.cajaPin,
+      cocina: cfg.cocinaPin,
+    };
+    const expected = expectedMap[role];
+    if (!expected) return false;
     return String(pin ?? '').trim() === expected;
+  }
+
+  function verifyRoleToken(role, token) {
+    const cfg = getAuthConfig();
+    const expected = role === 'caja' ? cfg.cajaToken : role === 'cocina' ? cfg.cocinaToken : '';
+    const provided = String(token ?? '').trim();
+    if (!expected || provided.length !== expected.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+  }
+
+  function updateRolePin({ role, newPin }) {
+    const keyMap = { admin: 'admin_pin', caja: 'caja_pin', cocina: 'cocina_pin' };
+    const settingKey = keyMap[role];
+    if (!settingKey) throw new AppError('Perfil inválido.');
+    const cleanNew = String(newPin ?? '').trim();
+    if (!/^\d{4,8}$/.test(cleanNew)) {
+      throw new AppError('El PIN debe tener entre 4 y 8 dígitos numéricos.');
+    }
+    db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).run(settingKey, cleanNew);
+    return { ok: true };
+  }
+
+  function rotateAccessTokens() {
+    const nextCaja = crypto.randomBytes(8).toString('hex');
+    const nextCocina = crypto.randomBytes(8).toString('hex');
+    const upsert = db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    );
+    upsert.run('caja_token', nextCaja);
+    upsert.run('cocina_token', nextCocina);
+    return { cajaToken: nextCaja, cocinaToken: nextCocina };
+  }
+
+  function verifyAdminPin(pin) {
+    return verifyRolePin('admin', pin);
   }
 
   function updateAdminPin({ currentPin, newPin }) {
@@ -1209,6 +1269,11 @@ export function createStore(dbPath, options = {}) {
     exportDailyCsv,
     getSettings,
     updateSettings,
+    getAuthConfig,
+    verifyRolePin,
+    verifyRoleToken,
+    updateRolePin,
+    rotateAccessTokens,
     verifyAdminPin,
     updateAdminPin,
     close,

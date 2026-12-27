@@ -9,6 +9,7 @@ import {
   showToast,
   connectSse,
   setupWifiModal,
+  applyRoleNavigation,
   buildTicketText,
 } from '/common.js';
 
@@ -1194,6 +1195,7 @@ el.orderDetailBody.addEventListener('click', (ev) => {
   }
 });
 
+applyRoleNavigation();
 setupWifiModal();
 
 connectSse({
