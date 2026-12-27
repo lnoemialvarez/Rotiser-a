@@ -217,6 +217,32 @@ function buildChipSelectorHtml(group, labelPrefix = '') {
   `;
 }
 
+function buildIncludedModifiersHtml() {
+  const sections = [
+    { group: 'aderezo', title: 'Aderezos' },
+    { group: 'condimento', title: 'Condimentos' },
+  ];
+  return sections
+    .map(({ group, title }) => {
+      if (getNotesByGroup(group).length === 0) return '';
+      return `
+        <div style="border:1px solid var(--border);border-radius:10px;margin-top:8px;background:var(--surface-alt);overflow:hidden;">
+          <label style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;cursor:pointer;">
+            <span style="display:flex;align-items:center;gap:8px;font-weight:700;">
+              <input type="checkbox" class="included-mod-chk" data-mod-group="${group}" />
+              Elegir ${title}
+            </span>
+            <span style="font-size:0.8rem;color:var(--muted);">Opcional</span>
+          </label>
+          <div class="extra-subpanel" style="display:none;" data-subpanel-group="${group}">
+            ${buildChipSelectorHtml(group)}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
 function handleProductTap(productId) {
   const product = state.products.find((p) => p.id === Number(productId));
   if (!product || !product.variants.length) return;
@@ -237,6 +263,7 @@ function handleProductTap(productId) {
 
   const isBurger =
     product.category_name === 'Hamburguesas' && product.name !== 'Extra Medallón';
+  const isPancho = product.category_name === 'Panchos';
   const isFries =
     product.category_name === 'Papas fritas' && !product.name.startsWith('Extra ');
 
@@ -249,7 +276,13 @@ function handleProductTap(productId) {
         .filter(Boolean)
     : [];
 
-  if (product.variants.length === 1 && !extraMedallon && friesExtras.length === 0) {
+  if (
+    product.variants.length === 1 &&
+    !isBurger &&
+    !isPancho &&
+    !extraMedallon &&
+    friesExtras.length === 0
+  ) {
     addToCart(product.id, product.variants[0].id);
     return;
   }
@@ -291,6 +324,19 @@ function handleProductTap(productId) {
     return;
   }
 
+  if (isPancho && product.variants.length === 1) {
+    const baseVar = product.variants[0];
+    el.variantModalBody.innerHTML = `
+      ${descHtml}
+      ${buildIncludedModifiersHtml()}
+      <button type="button" class="btn btn-primary btn-lg" style="width:100%;margin-top:12px;" data-pick-prod="${product.id}" data-pick-var="${baseVar.id}" data-collect-included-mods="1">
+        Agregar (${formatMoney(baseVar.price)})
+      </button>
+    `;
+    el.variantModal.classList.remove('hidden');
+    return;
+  }
+
   const extraBurgerHtml = extraMedallon
     ? `
       <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-top:6px;cursor:pointer;background:var(--surface-alt);">
@@ -302,19 +348,22 @@ function handleProductTap(productId) {
       </label>`
     : '';
 
+  const burgerModifiersHtml = isBurger ? buildIncludedModifiersHtml() : '';
+
   el.variantModalBody.innerHTML =
     descHtml +
     product.variants
       .map(
         (v) => `
-        <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}">
+        <button type="button" class="variant-picker-btn" data-pick-prod="${product.id}" data-pick-var="${v.id}" ${isBurger ? 'data-collect-included-mods="1"' : ''}>
           <span>${escapeHtml(v.name)}</span>
           <span style="color:var(--primary);">${formatMoney(v.price)}</span>
         </button>
       `
       )
       .join('') +
-    extraBurgerHtml;
+    extraBurgerHtml +
+    burgerModifiersHtml;
   el.variantModal.classList.remove('hidden');
 }
 
@@ -580,6 +629,18 @@ el.productGrid.addEventListener('click', (ev) => {
 });
 
 el.variantModalBody.addEventListener('change', (ev) => {
+  const modChk = ev.target.closest('.included-mod-chk');
+  if (modChk) {
+    const group = modChk.dataset.modGroup;
+    const subpanel = el.variantModalBody.querySelector(
+      `[data-subpanel-group="${group}"]`
+    );
+    if (subpanel) {
+      subpanel.style.display = modChk.checked ? 'block' : 'none';
+    }
+    return;
+  }
+
   const chk = ev.target.closest('.extra-prod-chk');
   if (!chk) return;
   const group = chk.dataset.exGroup;
@@ -637,7 +698,23 @@ el.variantModalBody.addEventListener('click', (ev) => {
     return;
   }
 
-  addToCart(btn.dataset.pickProd, btn.dataset.pickVar);
+  let itemNotes = '';
+  if (btn.dataset.collectIncludedMods) {
+    const parts = [];
+    const aderezos = Array.from(
+      el.variantModalBody.querySelectorAll('.extra-option-chip[data-chip-group="aderezo"].active')
+    ).map((c) => c.dataset.chipLabel);
+    if (aderezos.length > 0) parts.push(`Aderezos: ${aderezos.join(', ')}`);
+
+    const condimentos = Array.from(
+      el.variantModalBody.querySelectorAll('.extra-option-chip[data-chip-group="condimento"].active')
+    ).map((c) => c.dataset.chipLabel);
+    if (condimentos.length > 0) parts.push(`Condimentos: ${condimentos.join(', ')}`);
+
+    itemNotes = parts.join(' | ');
+  }
+
+  addToCart(btn.dataset.pickProd, btn.dataset.pickVar, itemNotes);
   el.variantModalBody.querySelectorAll('.extra-prod-chk:checked').forEach((chk) => {
     const group = chk.dataset.exGroup;
     let extraNote = '';
