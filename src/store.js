@@ -1,0 +1,1085 @@
+import { openDatabase, getLocalDateString } from './db.js';
+import { seedInitialData } from './seed.js';
+
+const KITCHEN_TRANSITIONS = new Set(['pending', 'preparing', 'ready', 'delivered']);
+const PAYMENT_METHODS = new Set(['efectivo', 'transferencia', 'tarjeta', 'mixto']);
+const ORDER_TYPES = new Set(['mostrador', 'retiro']);
+
+/**
+ * Error de validación o regla de negocio con código HTTP asociado.
+ */
+export class AppError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = 'AppError';
+    this.status = status;
+  }
+}
+
+/**
+ * Crea la capa de negocio y persistencia sobre SQLite.
+ * @param {string} dbPath Ruta al archivo SQLite o ':memory:'.
+ * @param {{ seed?: boolean }} [options]
+ */
+export function createStore(dbPath, options = {}) {
+  const db = openDatabase(dbPath);
+  if (options.seed !== false) {
+    seedInitialData(db);
+  }
+
+  function runInTransaction(fn) {
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  function getCatalog({ includeInactive = false } = {}) {
+    const catSql = includeInactive
+      ? 'SELECT * FROM categories ORDER BY sort_order, id'
+      : 'SELECT * FROM categories WHERE active = 1 ORDER BY sort_order, id';
+    const categories = db.prepare(catSql).all();
+
+    const prodSql = includeInactive
+      ? `SELECT p.*, c.name AS category_name
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         ORDER BY c.sort_order, p.name`
+      : `SELECT p.*, c.name AS category_name
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         WHERE p.active = 1 AND c.active = 1
+         ORDER BY c.sort_order, p.name`;
+    const products = db.prepare(prodSql).all();
+
+    const varSql = includeInactive
+      ? 'SELECT * FROM product_variants ORDER BY sort_order, id'
+      : 'SELECT * FROM product_variants WHERE active = 1 ORDER BY sort_order, id';
+    const variants = db.prepare(varSql).all();
+
+    const comboRows = db
+      .prepare(
+        `SELECT ci.*, comp.name AS component_name, comp.stock_qty AS component_stock_qty,
+                comp.track_stock AS component_track_stock, comp.unit_label AS component_unit_label
+         FROM combo_items ci
+         JOIN products comp ON comp.id = ci.component_product_id`
+      )
+      .all();
+
+    const variantsByProd = new Map();
+    for (const v of variants) {
+      if (!variantsByProd.has(v.product_id)) variantsByProd.set(v.product_id, []);
+      variantsByProd.get(v.product_id).push(v);
+    }
+
+    const combosByProd = new Map();
+    for (const c of comboRows) {
+      if (!combosByProd.has(c.combo_product_id)) combosByProd.set(c.combo_product_id, []);
+      combosByProd.get(c.combo_product_id).push(c);
+    }
+
+    const enrichedProducts = products.map((p) => {
+      const comboItems = combosByProd.get(p.id) || [];
+      let effectiveStock = p.stock_qty;
+      if (p.is_combo && comboItems.length > 0) {
+        const trackedComponents = comboItems.filter((ci) => ci.component_track_stock);
+        if (trackedComponents.length > 0) {
+          effectiveStock = Math.min(
+            ...trackedComponents.map((ci) =>
+              Math.floor((ci.component_stock_qty / ci.quantity) * 100) / 100
+            )
+          );
+        }
+      }
+      return {
+        ...p,
+        track_stock: Boolean(p.track_stock),
+        is_combo: Boolean(p.is_combo),
+        active: Boolean(p.active),
+        effective_stock_qty: effectiveStock,
+        variants: (variantsByProd.get(p.id) || []).map((v) => ({
+          ...v,
+          active: Boolean(v.active),
+        })),
+        combo_items: comboItems,
+      };
+    });
+
+    const quickNotes = db
+      .prepare('SELECT * FROM quick_notes WHERE active = 1 ORDER BY sort_order, id')
+      .all();
+
+    return { categories, products: enrichedProducts, quickNotes };
+  }
+
+  function createCategory({ name, sortOrder = 0 }) {
+    const clean = String(name || '').trim();
+    if (!clean) throw new AppError('El nombre de la categoría es obligatorio.');
+    try {
+      const res = db
+        .prepare('INSERT INTO categories (name, sort_order, active) VALUES (?, ?, 1)')
+        .run(clean, Number(sortOrder) || 0);
+      return db.prepare('SELECT * FROM categories WHERE id = ?').get(Number(res.lastInsertRowid));
+    } catch (err) {
+      if (String(err.message).includes('UNIQUE')) {
+        throw new AppError('Ya existe una categoría con ese nombre.');
+      }
+      throw err;
+    }
+  }
+
+  function createProduct(payload) {
+    const name = String(payload.name || '').trim();
+    const categoryId = Number(payload.categoryId);
+    if (!name) throw new AppError('El nombre del producto es obligatorio.');
+    if (!categoryId) throw new AppError('La categoría es obligatoria.');
+
+    const variants = Array.isArray(payload.variants) ? payload.variants : [];
+    if (variants.length === 0) {
+      throw new AppError('El producto debe tener al menos una variante con precio.');
+    }
+
+    const now = new Date().toISOString();
+    return runInTransaction(() => {
+      const cat = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
+      if (!cat) throw new AppError('Categoría no encontrada.', 404);
+
+      const isCombo = payload.isCombo ? 1 : 0;
+      const trackStock = isCombo ? 0 : payload.trackStock !== false ? 1 : 0;
+      const stockQty = Number(payload.stockQty ?? 0);
+      const lowThreshold = Number(payload.lowStockThreshold ?? 3);
+
+      const res = db
+        .prepare(
+          `INSERT INTO products (
+            category_id, name, description, track_stock, stock_qty,
+            low_stock_threshold, unit_label, is_combo, active, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+        )
+        .run(
+          categoryId,
+          name,
+          String(payload.description || '').trim(),
+          trackStock,
+          Number.isFinite(stockQty) ? stockQty : 0,
+          Number.isFinite(lowThreshold) ? lowThreshold : 3,
+          String(payload.unitLabel || 'unidad').trim() || 'unidad',
+          isCombo,
+          now
+        );
+      const productId = Number(res.lastInsertRowid);
+
+      const insertVariant = db.prepare(
+        `INSERT INTO product_variants (product_id, name, price, stock_multiplier, sort_order, active)
+         VALUES (?, ?, ?, ?, ?, 1)`
+      );
+      variants.forEach((v, idx) => {
+        const vName = String(v.name || 'Única').trim();
+        const price = Number(v.price);
+        const mult = Number(v.stockMultiplier ?? v.stock_multiplier ?? 1);
+        if (!Number.isFinite(price) || price < 0) {
+          throw new AppError(`Precio inválido en variante "${vName}".`);
+        }
+        if (!Number.isFinite(mult) || mult <= 0) {
+          throw new AppError(`Multiplicador de stock inválido en "${vName}".`);
+        }
+        insertVariant.run(productId, vName, price, mult, idx + 1);
+      });
+
+      if (isCombo && Array.isArray(payload.comboItems)) {
+        const insertCombo = db.prepare(
+          'INSERT INTO combo_items (combo_product_id, component_product_id, quantity) VALUES (?, ?, ?)'
+        );
+        for (const ci of payload.comboItems) {
+          const compId = Number(ci.componentProductId ?? ci.component_product_id);
+          const qty = Number(ci.quantity ?? 1);
+          if (!compId || !Number.isFinite(qty) || qty <= 0) {
+            throw new AppError('Componente de combo inválido.');
+          }
+          insertCombo.run(productId, compId, qty);
+        }
+      }
+
+      if (trackStock && stockQty !== 0) {
+        db.prepare(
+          `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+           VALUES (?, ?, 'opening', NULL, 'Stock inicial de producto', ?)`
+        ).run(productId, stockQty, now);
+      }
+
+      return getCatalog({ includeInactive: true }).products.find((p) => p.id === productId);
+    });
+  }
+
+  function updateProduct(productId, payload) {
+    const id = Number(productId);
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!existing) throw new AppError('Producto no encontrado.', 404);
+
+    return runInTransaction(() => {
+      const name = payload.name !== undefined ? String(payload.name).trim() : existing.name;
+      if (!name) throw new AppError('El nombre del producto no puede estar vacío.');
+
+      const categoryId =
+        payload.categoryId !== undefined ? Number(payload.categoryId) : existing.category_id;
+      const description =
+        payload.description !== undefined ? String(payload.description).trim() : existing.description;
+      const isCombo = payload.isCombo !== undefined ? (payload.isCombo ? 1 : 0) : existing.is_combo;
+      const trackStock = isCombo
+        ? 0
+        : payload.trackStock !== undefined
+          ? payload.trackStock
+            ? 1
+            : 0
+          : existing.track_stock;
+      const lowThreshold =
+        payload.lowStockThreshold !== undefined
+          ? Number(payload.lowStockThreshold)
+          : existing.low_stock_threshold;
+      const unitLabel =
+        payload.unitLabel !== undefined
+          ? String(payload.unitLabel).trim() || 'unidad'
+          : existing.unit_label;
+      const active = payload.active !== undefined ? (payload.active ? 1 : 0) : existing.active;
+
+      db.prepare(
+        `UPDATE products
+         SET category_id = ?, name = ?, description = ?, track_stock = ?,
+             low_stock_threshold = ?, unit_label = ?, is_combo = ?, active = ?
+         WHERE id = ?`
+      ).run(categoryId, name, description, trackStock, lowThreshold, unitLabel, isCombo, active, id);
+
+      if (Array.isArray(payload.variants)) {
+        if (payload.variants.length === 0) {
+          throw new AppError('El producto debe tener al menos una variante.');
+        }
+        const existingVariants = db
+          .prepare('SELECT id FROM product_variants WHERE product_id = ?')
+          .all(id);
+        const existingIds = new Set(existingVariants.map((v) => v.id));
+        const keptIds = new Set();
+
+        const updateVar = db.prepare(
+          `UPDATE product_variants
+           SET name = ?, price = ?, stock_multiplier = ?, sort_order = ?, active = 1
+           WHERE id = ? AND product_id = ?`
+        );
+        const insertVar = db.prepare(
+          `INSERT INTO product_variants (product_id, name, price, stock_multiplier, sort_order, active)
+           VALUES (?, ?, ?, ?, ?, 1)`
+        );
+
+        payload.variants.forEach((v, idx) => {
+          const vName = String(v.name || 'Única').trim();
+          const price = Number(v.price);
+          const mult = Number(v.stockMultiplier ?? v.stock_multiplier ?? 1);
+          if (!Number.isFinite(price) || price < 0) {
+            throw new AppError(`Precio inválido en variante "${vName}".`);
+          }
+          if (!Number.isFinite(mult) || mult <= 0) {
+            throw new AppError(`Multiplicador inválido en variante "${vName}".`);
+          }
+          if (v.id && existingIds.has(Number(v.id))) {
+            const vid = Number(v.id);
+            keptIds.add(vid);
+            updateVar.run(vName, price, mult, idx + 1, vid, id);
+          } else {
+            const res = insertVar.run(id, vName, price, mult, idx + 1);
+            keptIds.add(Number(res.lastInsertRowid));
+          }
+        });
+
+        for (const vid of existingIds) {
+          if (!keptIds.has(vid)) {
+            db.prepare('UPDATE product_variants SET active = 0 WHERE id = ?').run(vid);
+          }
+        }
+      }
+
+      if (isCombo && Array.isArray(payload.comboItems)) {
+        db.prepare('DELETE FROM combo_items WHERE combo_product_id = ?').run(id);
+        const insertCombo = db.prepare(
+          'INSERT INTO combo_items (combo_product_id, component_product_id, quantity) VALUES (?, ?, ?)'
+        );
+        for (const ci of payload.comboItems) {
+          const compId = Number(ci.componentProductId ?? ci.component_product_id);
+          const qty = Number(ci.quantity ?? 1);
+          if (!compId || !Number.isFinite(qty) || qty <= 0) {
+            throw new AppError('Componente de combo inválido.');
+          }
+          insertCombo.run(id, compId, qty);
+        }
+      }
+
+      return getCatalog({ includeInactive: true }).products.find((p) => p.id === id);
+    });
+  }
+
+  function createQuickNote(label) {
+    const clean = String(label || '').trim();
+    if (!clean) throw new AppError('La aclaración no puede estar vacía.');
+    const existing = db.prepare('SELECT * FROM quick_notes WHERE label = ?').get(clean);
+    if (existing) {
+      db.prepare('UPDATE quick_notes SET active = 1 WHERE id = ?').run(existing.id);
+      return db.prepare('SELECT * FROM quick_notes WHERE id = ?').get(existing.id);
+    }
+    const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM quick_notes').get().m;
+    const res = db
+      .prepare('INSERT INTO quick_notes (label, sort_order, active) VALUES (?, ?, 1)')
+      .run(clean, maxOrder + 1);
+    return db.prepare('SELECT * FROM quick_notes WHERE id = ?').get(Number(res.lastInsertRowid));
+  }
+
+  function deleteQuickNote(id) {
+    db.prepare('UPDATE quick_notes SET active = 0 WHERE id = ?').run(Number(id));
+  }
+
+  function adjustStock(productId, { mode = 'delta', quantity, reason = 'adjustment', note = '' }) {
+    const id = Number(productId);
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty)) throw new AppError('Cantidad de stock inválida.');
+
+    const now = new Date().toISOString();
+    return runInTransaction(() => {
+      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+      if (!product) throw new AppError('Producto no encontrado.', 404);
+      if (product.is_combo) {
+        throw new AppError('Los combos descuentan stock de sus productos componentes.');
+      }
+
+      let delta = qty;
+      let nextQty = product.stock_qty + qty;
+      if (mode === 'set') {
+        if (qty < 0) throw new AppError('El stock inicial no puede ser negativo.');
+        delta = qty - product.stock_qty;
+        nextQty = qty;
+      }
+
+      db.prepare('UPDATE products SET stock_qty = ? WHERE id = ?').run(nextQty, id);
+      if (delta !== 0) {
+        db.prepare(
+          `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+           VALUES (?, ?, ?, NULL, ?, ?)`
+        ).run(id, delta, reason, String(note || '').trim(), now);
+      }
+      return db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    });
+  }
+
+  function bulkSetStock(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new AppError('No se enviaron productos para actualizar.');
+    }
+    const now = new Date().toISOString();
+    return runInTransaction(() => {
+      const results = [];
+      for (const entry of entries) {
+        const id = Number(entry.productId);
+        const qty = Number(entry.stockQty);
+        if (!Number.isFinite(qty) || qty < 0) {
+          throw new AppError('Cantidad inválida en carga de stock.');
+        }
+        const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+        if (!product || product.is_combo) continue;
+
+        const delta = qty - product.stock_qty;
+        db.prepare('UPDATE products SET stock_qty = ? WHERE id = ?').run(qty, id);
+        if (delta !== 0) {
+          db.prepare(
+            `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+             VALUES (?, ?, 'opening', NULL, 'Carga de stock del turno', ?)`
+          ).run(id, delta, now);
+        }
+        results.push(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
+      }
+      return results;
+    });
+  }
+
+  function getStockMovements({ limit = 80 } = {}) {
+    return db
+      .prepare(
+        `SELECT sm.*, p.name AS product_name, p.unit_label
+         FROM stock_movements sm
+         JOIN products p ON p.id = sm.product_id
+         ORDER BY sm.id DESC
+         LIMIT ?`
+      )
+      .all(Number(limit) || 80);
+  }
+
+  function getActiveCashSession() {
+    return db
+      .prepare("SELECT * FROM cash_sessions WHERE status = 'open' ORDER BY id DESC LIMIT 1")
+      .get() || null;
+  }
+
+  function ensureActiveCashSession() {
+    const existing = getActiveCashSession();
+    if (existing) return existing;
+    const now = new Date().toISOString();
+    const res = db
+      .prepare(
+        `INSERT INTO cash_sessions (opened_at, opening_amount, notes, status)
+         VALUES (?, 0, 'Apertura automática al registrar venta', 'open')`
+      )
+      .run(now);
+    return db.prepare('SELECT * FROM cash_sessions WHERE id = ?').get(Number(res.lastInsertRowid));
+  }
+
+  function openCashSession({ openingAmount = 0, notes = '' } = {}) {
+    const amount = Number(openingAmount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new AppError('El monto inicial de caja debe ser mayor o igual a 0.');
+    }
+    return runInTransaction(() => {
+      const active = getActiveCashSession();
+      if (active) {
+        throw new AppError('Ya hay una caja abierta. Cerrala antes de abrir una nueva.');
+      }
+      const now = new Date().toISOString();
+      const res = db
+        .prepare(
+          `INSERT INTO cash_sessions (opened_at, opening_amount, notes, status)
+           VALUES (?, ?, ?, 'open')`
+        )
+        .run(now, amount, String(notes || '').trim());
+      return db.prepare('SELECT * FROM cash_sessions WHERE id = ?').get(Number(res.lastInsertRowid));
+    });
+  }
+
+  function getOrderWithItems(orderId) {
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(orderId));
+    if (!order) return null;
+    const items = db
+      .prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id')
+      .all(order.id)
+      .map((item) => ({
+        ...item,
+        is_combo: Boolean(item.is_combo),
+        combo_components: JSON.parse(item.combo_components_json || '[]'),
+      }));
+    return {
+      ...order,
+      payment_details: JSON.parse(order.payment_details_json || '{}'),
+      items,
+    };
+  }
+
+  function createOrder(payload) {
+    const itemsInput = Array.isArray(payload.items) ? payload.items : [];
+    if (itemsInput.length === 0) {
+      throw new AppError('El pedido debe tener al menos un producto.');
+    }
+
+    const paymentMethod = String(payload.paymentMethod || '').toLowerCase();
+    if (!PAYMENT_METHODS.has(paymentMethod)) {
+      throw new AppError('Medio de pago inválido.');
+    }
+
+    const orderType = String(payload.orderType || 'mostrador').toLowerCase();
+    if (!ORDER_TYPES.has(orderType)) {
+      throw new AppError('Tipo de pedido inválido.');
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const businessDate = getLocalDateString(now);
+
+    return runInTransaction(() => {
+      const session = ensureActiveCashSession();
+      const nextNumRow = db
+        .prepare(
+          'SELECT COALESCE(MAX(order_number), 0) + 1 AS next_num FROM orders WHERE business_date = ?'
+        )
+        .get(businessDate);
+      const orderNumber = nextNumRow.next_num;
+
+      const resolvedItems = [];
+      let total = 0;
+
+      const getVariant = db.prepare(`
+        SELECT v.*, p.name AS product_name, p.track_stock, p.is_combo
+        FROM product_variants v
+        JOIN products p ON p.id = v.product_id
+        WHERE v.id = ? AND v.active = 1 AND p.active = 1
+      `);
+      const getComboComponents = db.prepare(`
+        SELECT ci.component_product_id, ci.quantity, p.name AS component_name, p.track_stock
+        FROM combo_items ci
+        JOIN products p ON p.id = ci.component_product_id
+        WHERE ci.combo_product_id = ?
+      `);
+
+      for (const line of itemsInput) {
+        const variantId = Number(line.variantId);
+        const qty = Number(line.quantity);
+        if (!variantId || !Number.isInteger(qty) || qty <= 0) {
+          throw new AppError('Ítem o cantidad inválida en el pedido.');
+        }
+
+        const variant = getVariant.get(variantId);
+        if (!variant) {
+          throw new AppError('Una de las variantes seleccionadas no existe o está inactiva.');
+        }
+
+        const subtotal = Math.round(variant.price * qty * 100) / 100;
+        total += subtotal;
+
+        const comboComponents = variant.is_combo
+          ? getComboComponents.all(variant.product_id)
+          : [];
+
+        resolvedItems.push({
+          productId: variant.product_id,
+          variantId: variant.id,
+          productName: variant.product_name,
+          variantName: variant.name,
+          quantity: qty,
+          unitPrice: variant.price,
+          subtotal,
+          stockMultiplier: variant.stock_multiplier,
+          trackStock: Boolean(variant.track_stock),
+          isCombo: Boolean(variant.is_combo),
+          comboComponents,
+          notes: String(line.notes || '').trim(),
+        });
+      }
+
+      total = Math.round(total * 100) / 100;
+
+      let paymentDetails = payload.paymentDetails && typeof payload.paymentDetails === 'object'
+        ? { ...payload.paymentDetails }
+        : {};
+      let cashReceived = Number(payload.cashReceived ?? 0);
+      let changeGiven = 0;
+
+      if (paymentMethod === 'efectivo') {
+        if (!Number.isFinite(cashReceived) || cashReceived <= 0) {
+          cashReceived = total;
+        }
+        if (cashReceived < total) {
+          throw new AppError('El monto recibido en efectivo es menor al total.');
+        }
+        changeGiven = Math.round((cashReceived - total) * 100) / 100;
+        paymentDetails = { efectivo: total, recibido: cashReceived, vuelto: changeGiven };
+      } else if (paymentMethod === 'mixto') {
+        const ef = Number(paymentDetails.efectivo ?? 0);
+        const tr = Number(paymentDetails.transferencia ?? 0);
+        const ta = Number(paymentDetails.tarjeta ?? 0);
+        if (
+          !Number.isFinite(ef) ||
+          !Number.isFinite(tr) ||
+          !Number.isFinite(ta) ||
+          ef < 0 ||
+          tr < 0 ||
+          ta < 0
+        ) {
+          throw new AppError('Montos inválidos en pago mixto.');
+        }
+        const sum = Math.round((ef + tr + ta) * 100) / 100;
+        if (Math.abs(sum - total) > 0.01) {
+          throw new AppError(
+            `La suma del pago mixto ($${sum}) debe coincidir con el total ($${total}).`
+          );
+        }
+        cashReceived = ef;
+        changeGiven = 0;
+        paymentDetails = { efectivo: ef, transferencia: tr, tarjeta: ta };
+      } else {
+        cashReceived = 0;
+        changeGiven = 0;
+        paymentDetails = { [paymentMethod]: total };
+      }
+
+      const orderRes = db
+        .prepare(
+          `INSERT INTO orders (
+            order_number, business_date, cash_session_id, customer_name, order_type,
+            payment_method, payment_details_json, cash_received, change_given, total,
+            notes, kitchen_status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+        )
+        .run(
+          orderNumber,
+          businessDate,
+          session.id,
+          String(payload.customerName || '').trim(),
+          orderType,
+          paymentMethod,
+          JSON.stringify(paymentDetails),
+          cashReceived,
+          changeGiven,
+          total,
+          String(payload.notes || '').trim(),
+          nowIso
+        );
+      const orderId = Number(orderRes.lastInsertRowid);
+
+      const insertItem = db.prepare(
+        `INSERT INTO order_items (
+          order_id, product_id, variant_id, product_name, variant_name,
+          quantity, unit_price, subtotal, stock_multiplier, notes, is_combo, combo_components_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const updateStock = db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?');
+      const insertMovement = db.prepare(
+        `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+         VALUES (?, ?, 'sale', ?, ?, ?)`
+      );
+
+      for (const item of resolvedItems) {
+        insertItem.run(
+          orderId,
+          item.productId,
+          item.variantId,
+          item.productName,
+          item.variantName,
+          item.quantity,
+          item.unitPrice,
+          item.subtotal,
+          item.stockMultiplier,
+          item.notes,
+          item.isCombo ? 1 : 0,
+          JSON.stringify(item.comboComponents)
+        );
+
+        if (item.isCombo) {
+          for (const comp of item.comboComponents) {
+            if (!comp.track_stock) continue;
+            const used = Math.round(comp.quantity * item.quantity * 1000) / 1000;
+            updateStock.run(used, comp.component_product_id);
+            insertMovement.run(
+              comp.component_product_id,
+              -used,
+              orderId,
+              `Pedido #${orderNumber} (${item.productName})`,
+              nowIso
+            );
+          }
+        } else if (item.trackStock) {
+          const used = Math.round(item.quantity * item.stockMultiplier * 1000) / 1000;
+          updateStock.run(used, item.productId);
+          insertMovement.run(
+            item.productId,
+            -used,
+            orderId,
+            `Pedido #${orderNumber} (${item.variantName})`,
+            nowIso
+          );
+        }
+      }
+
+      return getOrderWithItems(orderId);
+    });
+  }
+
+  function listOrders({
+    date,
+    sessionId,
+    status,
+    paymentMethod,
+    search,
+    activeKitchenOnly = false,
+    limit = 150,
+  } = {}) {
+    const conditions = [];
+    const params = [];
+
+    if (activeKitchenOnly) {
+      conditions.push("kitchen_status IN ('pending', 'preparing', 'ready')");
+    } else if (status && status !== 'all') {
+      conditions.push('kitchen_status = ?');
+      params.push(status);
+    }
+
+    if (sessionId) {
+      conditions.push('cash_session_id = ?');
+      params.push(Number(sessionId));
+    } else if (date) {
+      conditions.push('business_date = ?');
+      params.push(date);
+    }
+
+    if (paymentMethod && paymentMethod !== 'all') {
+      conditions.push('payment_method = ?');
+      params.push(paymentMethod);
+    }
+
+    if (search && String(search).trim()) {
+      const q = `%${String(search).trim()}%`;
+      conditions.push('(CAST(order_number AS TEXT) LIKE ? OR customer_name LIKE ? OR notes LIKE ?)');
+      params.push(q, q, q);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const orderBy = activeKitchenOnly ? 'ORDER BY id ASC' : 'ORDER BY id DESC';
+    const orders = db
+      .prepare(`SELECT * FROM orders ${where} ${orderBy} LIMIT ?`)
+      .all(...params, Number(limit) || 150);
+
+    if (orders.length === 0) return [];
+
+    const ids = orders.map((o) => o.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const items = db
+      .prepare(`SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`)
+      .all(...ids);
+
+    const itemsByOrder = new Map();
+    for (const item of items) {
+      if (!itemsByOrder.has(item.order_id)) itemsByOrder.set(item.order_id, []);
+      itemsByOrder.get(item.order_id).push({
+        ...item,
+        is_combo: Boolean(item.is_combo),
+        combo_components: JSON.parse(item.combo_components_json || '[]'),
+      });
+    }
+
+    return orders.map((o) => ({
+      ...o,
+      payment_details: JSON.parse(o.payment_details_json || '{}'),
+      items: itemsByOrder.get(o.id) || [],
+    }));
+  }
+
+  function updateKitchenStatus(orderId, nextStatus) {
+    if (!KITCHEN_TRANSITIONS.has(nextStatus)) {
+      throw new AppError('Estado de cocina inválido.');
+    }
+    const id = Number(orderId);
+    const existing = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+    if (!existing) throw new AppError('Pedido no encontrado.', 404);
+    if (existing.kitchen_status === 'cancelled') {
+      throw new AppError('No se puede cambiar el estado de un pedido anulado.');
+    }
+
+    const now = new Date().toISOString();
+    const fields = ['kitchen_status = ?'];
+    const params = [nextStatus];
+
+    if (nextStatus === 'preparing' && !existing.preparing_at) {
+      fields.push('preparing_at = ?');
+      params.push(now);
+    } else if (nextStatus === 'ready' && !existing.ready_at) {
+      fields.push('ready_at = ?');
+      params.push(now);
+    } else if (nextStatus === 'delivered' && !existing.delivered_at) {
+      fields.push('delivered_at = ?');
+      params.push(now);
+    }
+
+    params.push(id);
+    db.prepare(`UPDATE orders SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+    return getOrderWithItems(id);
+  }
+
+  function cancelOrder(orderId, reason = '') {
+    const id = Number(orderId);
+    const now = new Date().toISOString();
+
+    return runInTransaction(() => {
+      const order = getOrderWithItems(id);
+      if (!order) throw new AppError('Pedido no encontrado.', 404);
+      if (order.kitchen_status === 'cancelled') {
+        throw new AppError('El pedido ya estaba anulado.');
+      }
+
+      db.prepare(
+        `UPDATE orders
+         SET kitchen_status = 'cancelled', cancel_reason = ?, cancelled_at = ?
+         WHERE id = ?`
+      ).run(String(reason || 'Anulado desde caja').trim(), now, id);
+
+      const restoreStock = db.prepare('UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?');
+      const insertMovement = db.prepare(
+        `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+         VALUES (?, ?, 'cancel_restore', ?, ?, ?)`
+      );
+
+      for (const item of order.items) {
+        if (item.is_combo) {
+          for (const comp of item.combo_components) {
+            const prod = db
+              .prepare('SELECT track_stock FROM products WHERE id = ?')
+              .get(comp.component_product_id);
+            if (!prod || !prod.track_stock) continue;
+            const restored = Math.round(comp.quantity * item.quantity * 1000) / 1000;
+            restoreStock.run(restored, comp.component_product_id);
+            insertMovement.run(
+              comp.component_product_id,
+              restored,
+              id,
+              `Anulación Pedido #${order.order_number}`,
+              now
+            );
+          }
+        } else {
+          const prod = db.prepare('SELECT track_stock FROM products WHERE id = ?').get(item.product_id);
+          if (prod && prod.track_stock) {
+            const restored = Math.round(item.quantity * item.stock_multiplier * 1000) / 1000;
+            restoreStock.run(restored, item.product_id);
+            insertMovement.run(
+              item.product_id,
+              restored,
+              id,
+              `Anulación Pedido #${order.order_number}`,
+              now
+            );
+          }
+        }
+      }
+
+      return getOrderWithItems(id);
+    });
+  }
+
+  function getKitchenSummary() {
+    const activeOrders = listOrders({ activeKitchenOnly: true, limit: 100 });
+    const pendingItemsMap = new Map();
+
+    for (const order of activeOrders) {
+      if (order.kitchen_status !== 'pending' && order.kitchen_status !== 'preparing') {
+        continue;
+      }
+      for (const item of order.items) {
+        if (item.is_combo && item.combo_components.length > 0) {
+          for (const comp of item.combo_components) {
+            const key = `prod:${comp.component_product_id}`;
+            const cur = pendingItemsMap.get(key) || {
+              label: comp.component_name,
+              quantity: 0,
+            };
+            cur.quantity = Math.round((cur.quantity + comp.quantity * item.quantity) * 100) / 100;
+            pendingItemsMap.set(key, cur);
+          }
+        } else {
+          const key = `var:${item.product_id}:${item.variant_name}`;
+          const label =
+            item.variant_name === 'Única' || item.variant_name === 'Combo completo'
+              ? item.product_name
+              : `${item.product_name} (${item.variant_name})`;
+          const cur = pendingItemsMap.get(key) || { label, quantity: 0 };
+          cur.quantity += item.quantity;
+          pendingItemsMap.set(key, cur);
+        }
+      }
+    }
+
+    const prepSummary = Array.from(pendingItemsMap.values()).sort((a, b) =>
+      a.label.localeCompare(b.label)
+    );
+
+    const counts = {
+      pending: activeOrders.filter((o) => o.kitchen_status === 'pending').length,
+      preparing: activeOrders.filter((o) => o.kitchen_status === 'preparing').length,
+      ready: activeOrders.filter((o) => o.kitchen_status === 'ready').length,
+    };
+
+    return { orders: activeOrders, prepSummary, counts };
+  }
+
+  function getCashSummary({ sessionId, date } = {}) {
+    let targetSession = null;
+    if (sessionId) {
+      targetSession = db.prepare('SELECT * FROM cash_sessions WHERE id = ?').get(Number(sessionId));
+    } else if (!date) {
+      targetSession = getActiveCashSession();
+    }
+
+    const targetDate = date || getLocalDateString();
+    const filterBySession = Boolean(targetSession && !date);
+
+    const orders = db
+      .prepare(
+        filterBySession
+          ? 'SELECT * FROM orders WHERE cash_session_id = ?'
+          : 'SELECT * FROM orders WHERE business_date = ?'
+      )
+      .all(filterBySession ? targetSession.id : targetDate);
+
+    const byPayment = { efectivo: 0, transferencia: 0, tarjeta: 0 };
+    let totalSales = 0;
+    let validCount = 0;
+    let cancelledCount = 0;
+    let cancelledTotal = 0;
+    const validIds = [];
+
+    for (const o of orders) {
+      if (o.kitchen_status === 'cancelled') {
+        cancelledCount += 1;
+        cancelledTotal += o.total;
+        continue;
+      }
+      validCount += 1;
+      totalSales += o.total;
+      validIds.push(o.id);
+
+      const details = JSON.parse(o.payment_details_json || '{}');
+      if (o.payment_method === 'mixto') {
+        byPayment.efectivo += Number(details.efectivo || 0);
+        byPayment.transferencia += Number(details.transferencia || 0);
+        byPayment.tarjeta += Number(details.tarjeta || 0);
+      } else if (byPayment[o.payment_method] !== undefined) {
+        byPayment[o.payment_method] += o.total;
+      }
+    }
+
+    for (const k of Object.keys(byPayment)) {
+      byPayment[k] = Math.round(byPayment[k] * 100) / 100;
+    }
+
+    let topProducts = [];
+    if (validIds.length > 0) {
+      const placeholders = validIds.map(() => '?').join(',');
+      topProducts = db
+        .prepare(
+          `SELECT product_name, variant_name,
+                  SUM(quantity) AS total_qty,
+                  ROUND(SUM(subtotal), 2) AS total_amount
+           FROM order_items
+           WHERE order_id IN (${placeholders})
+           GROUP BY product_id, variant_name
+           ORDER BY total_amount DESC, total_qty DESC
+           LIMIT 15`
+        )
+        .all(...validIds);
+    }
+
+    const openingAmount = targetSession ? targetSession.opening_amount : 0;
+    const expectedCash = Math.round((openingAmount + byPayment.efectivo) * 100) / 100;
+    const recentSessions = db
+      .prepare('SELECT * FROM cash_sessions ORDER BY id DESC LIMIT 15')
+      .all();
+
+    return {
+      session: targetSession,
+      businessDate: targetDate,
+      validCount,
+      cancelledCount,
+      cancelledTotal: Math.round(cancelledTotal * 100) / 100,
+      totalSales: Math.round(totalSales * 100) / 100,
+      byPayment,
+      expectedCash,
+      topProducts,
+      recentSessions,
+    };
+  }
+
+  function closeCashSession({ countedCash, notes = '' } = {}) {
+    const counted = Number(countedCash);
+    if (!Number.isFinite(counted) || counted < 0) {
+      throw new AppError('El efectivo contado en caja debe ser mayor o igual a 0.');
+    }
+    return runInTransaction(() => {
+      const active = getActiveCashSession();
+      if (!active) {
+        throw new AppError('No hay ninguna sesión de caja abierta para cerrar.');
+      }
+      const summary = getCashSummary({ sessionId: active.id });
+      const now = new Date().toISOString();
+      db.prepare(
+        `UPDATE cash_sessions
+         SET closed_at = ?, closing_counted_cash = ?, expected_cash = ?, notes = ?, status = 'closed'
+         WHERE id = ?`
+      ).run(now, counted, summary.expectedCash, String(notes || '').trim(), active.id);
+
+      const closedSession = db.prepare('SELECT * FROM cash_sessions WHERE id = ?').get(active.id);
+      return {
+        session: closedSession,
+        summary: {
+          ...summary,
+          session: closedSession,
+          difference: Math.round((counted - summary.expectedCash) * 100) / 100,
+        },
+      };
+    });
+  }
+
+  function exportDailyCsv({ date, sessionId } = {}) {
+    const orders = listOrders({ date, sessionId, limit: 1000 });
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replaceAll('"', '""')}"`;
+      }
+      return str;
+    };
+
+    const header = [
+      'Nro Pedido',
+      'Fecha',
+      'Hora',
+      'Cliente',
+      'Tipo',
+      'Estado',
+      'Medio de Pago',
+      'Total',
+      'Detalle',
+      'Notas',
+    ];
+    const rows = [header.join(',')];
+
+    for (const o of orders) {
+      const timeStr = new Date(o.created_at).toLocaleTimeString('es-AR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const detail = o.items
+        .map((it) => `${it.quantity}x ${it.product_name} (${it.variant_name})`)
+        .join(' | ');
+      rows.push(
+        [
+          o.order_number,
+          o.business_date,
+          timeStr,
+          o.customer_name || '-',
+          o.order_type,
+          o.kitchen_status,
+          o.payment_method,
+          o.total,
+          detail,
+          o.notes,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+    }
+
+    return `\uFEFF${rows.join('\n')}`;
+  }
+
+  function close() {
+    db.close();
+  }
+
+  return {
+    db,
+    getCatalog,
+    createCategory,
+    createProduct,
+    updateProduct,
+    createQuickNote,
+    deleteQuickNote,
+    adjustStock,
+    bulkSetStock,
+    getStockMovements,
+    getActiveCashSession,
+    openCashSession,
+    closeCashSession,
+    getCashSummary,
+    createOrder,
+    listOrders,
+    getOrder: getOrderWithItems,
+    updateKitchenStatus,
+    cancelOrder,
+    getKitchenSummary,
+    exportDailyCsv,
+    close,
+  };
+}
