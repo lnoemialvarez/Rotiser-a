@@ -417,14 +417,37 @@ async function loadMenuView() {
     })
     .join('');
 
-  el.quickNotesAdminList.innerHTML = catalog.quickNotes
-    .map(
-      (qn) => `
-      <span class="chip-btn" style="display:inline-flex;align-items:center;gap:6px;">
-        ${escapeHtml(qn.label)}
-        <button type="button" data-del-note="${qn.id}" style="border:none;background:none;cursor:pointer;font-weight:700;color:var(--danger);">✕</button>
-      </span>`
-    )
+  const groups = [
+    { key: 'aderezo', title: 'Aderezos (autoselección)' },
+    { key: 'condimento', title: 'Condimentos (autoselección)' },
+    { key: 'general', title: 'Aclaraciones generales' },
+  ];
+  el.quickNotesAdminList.innerHTML = groups
+    .map((g) => {
+      const items = catalog.quickNotes.filter(
+        (qn) => (qn.note_group || 'general') === g.key
+      );
+      return `
+        <div>
+          <div class="section-label" style="margin-bottom:6px;">${g.title}</div>
+          <div class="quick-note-chips" style="margin:0;">
+            ${
+              items.length
+                ? items
+                    .map(
+                      (qn) => `
+                  <span class="chip-btn" style="display:inline-flex;align-items:center;gap:6px;">
+                    ${escapeHtml(qn.label)}
+                    <button type="button" data-del-note="${qn.id}" style="border:none;background:none;cursor:pointer;font-weight:700;color:var(--danger);">✕</button>
+                  </span>`
+                    )
+                    .join('')
+                : '<span style="color:var(--muted);font-size:0.85rem;">Sin ítems cargados</span>'
+            }
+          </div>
+        </div>
+      `;
+    })
     .join('');
 }
 
@@ -698,11 +721,12 @@ el.menuTableBody.addEventListener('click', async (ev) => {
 
 document.getElementById('btnAddQuickNote').addEventListener('click', async () => {
   const label = el.newQuickNoteInput.value.trim();
+  const noteGroup = document.getElementById('newQuickNoteGroup')?.value || 'general';
   if (!label) return;
   try {
-    await api('/api/quick-notes', { method: 'POST', body: { label } });
+    await api('/api/quick-notes', { method: 'POST', body: { label, noteGroup } });
     el.newQuickNoteInput.value = '';
-    showToast('Aclaración agregada');
+    showToast('Opción agregada');
     loadMenuView();
   } catch (err) {
     showToast(err.message, true);

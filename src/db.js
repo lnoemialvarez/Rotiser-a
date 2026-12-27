@@ -67,6 +67,7 @@ export function openDatabase(dbPath) {
     CREATE TABLE IF NOT EXISTS quick_notes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       label TEXT NOT NULL UNIQUE,
+      note_group TEXT NOT NULL DEFAULT 'general',
       sort_order INTEGER NOT NULL DEFAULT 0,
       active INTEGER NOT NULL DEFAULT 1
     );
@@ -138,6 +139,11 @@ export function openDatabase(dbPath) {
   const productCols = db.prepare('PRAGMA table_info(products)').all();
   if (!productCols.some((c) => c.name === 'image_url')) {
     db.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+  }
+
+  const noteCols = db.prepare('PRAGMA table_info(quick_notes)').all();
+  if (!noteCols.some((c) => c.name === 'note_group')) {
+    db.exec("ALTER TABLE quick_notes ADD COLUMN note_group TEXT NOT NULL DEFAULT 'general'");
   }
 
   return db;

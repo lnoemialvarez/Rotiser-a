@@ -177,7 +177,7 @@ export function createAppServer(options = {}) {
 
     if (method === 'POST' && pathname === '/api/quick-notes') {
       const body = await readJsonBody(req);
-      const note = store.createQuickNote(body.label);
+      const note = store.createQuickNote(body.label, body.noteGroup);
       broadcast('catalog:updated', {});
       return sendJson(res, 201, { note });
     }

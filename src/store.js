@@ -336,18 +336,24 @@ export function createStore(dbPath, options = {}) {
     });
   }
 
-  function createQuickNote(label) {
+  function createQuickNote(label, noteGroup = 'general') {
     const clean = String(label || '').trim();
-    if (!clean) throw new AppError('La aclaración no puede estar vacía.');
+    if (!clean) throw new AppError('El texto no puede estar vacío.');
+    const group = ['general', 'aderezo', 'condimento'].includes(noteGroup)
+      ? noteGroup
+      : 'general';
     const existing = db.prepare('SELECT * FROM quick_notes WHERE label = ?').get(clean);
     if (existing) {
-      db.prepare('UPDATE quick_notes SET active = 1 WHERE id = ?').run(existing.id);
+      db.prepare('UPDATE quick_notes SET active = 1, note_group = ? WHERE id = ?').run(
+        group,
+        existing.id
+      );
       return db.prepare('SELECT * FROM quick_notes WHERE id = ?').get(existing.id);
     }
     const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM quick_notes').get().m;
     const res = db
-      .prepare('INSERT INTO quick_notes (label, sort_order, active) VALUES (?, ?, 1)')
-      .run(clean, maxOrder + 1);
+      .prepare('INSERT INTO quick_notes (label, note_group, sort_order, active) VALUES (?, ?, ?, 1)')
+      .run(clean, group, maxOrder + 1);
     return db.prepare('SELECT * FROM quick_notes WHERE id = ?').get(Number(res.lastInsertRowid));
   }
 

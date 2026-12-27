@@ -11,7 +11,10 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
       ['Hamburguesas', 'Panchos', 'Papas fritas', 'Pizzas', 'Empanadas', 'Gaseosas', 'Cervezas']
     );
     assert.ok(catalog.products.length >= 40);
-    assert.ok(catalog.quickNotes.length >= 6);
+    assert.ok(catalog.quickNotes.some((q) => q.note_group === 'aderezo' && q.label === 'Mayonesa'));
+    assert.ok(catalog.quickNotes.some((q) => q.note_group === 'condimento' && q.label === 'Orégano'));
+    const customAderezo = store.createQuickNote('Barbacoa', 'aderezo');
+    assert.equal(customAderezo.note_group, 'aderezo');
 
     // Verificar PIN Admin inicial y cambio de PIN
     assert.equal(store.verifyAdminPin('1234'), true);
