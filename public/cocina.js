@@ -243,8 +243,9 @@ connectSse({
   onReconnect: () => refreshKitchen().catch(() => {}),
   'order:created': (data) => {
     const items = data?.order?.items || [];
+    const nonKitchen = new Set(['gaseosas', 'cervezas', 'bebidas', 'helados']);
     const hasFood = items.some(
-      (i) => !['gaseosas', 'cervezas', 'bebidas'].includes((i.category_name || '').toLowerCase())
+      (i) => !nonKitchen.has((i.category_name || '').trim().toLowerCase())
     );
     if (hasFood) {
       playNewOrderChime();

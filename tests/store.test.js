@@ -8,7 +8,7 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     const catalog = store.getCatalog();
     assert.deepEqual(
       catalog.categories.map((c) => c.name),
-      ['Hamburguesas', 'Panchos', 'Papas fritas', 'Pizzas', 'Empanadas', 'Gaseosas', 'Cervezas']
+      ['Hamburguesas', 'Panchos', 'Papas fritas', 'Pizzas', 'Empanadas', 'Gaseosas', 'Cervezas', 'Helados']
     );
     assert.ok(catalog.products.length >= 40);
     assert.ok(catalog.quickNotes.some((q) => q.note_group === 'aderezo' && q.label === 'Mayonesa'));
@@ -110,11 +110,16 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     assert.equal(kOrder2.items.length, 1);
     assert.equal(kOrder2.items[0].product_name, 'Muzza');
 
-    // Pedido solo de bebidas no debe aparecer en Cocina
+    // Pedido solo de bebidas o helados no debe aparecer en Cocina
+    const helado = catalog.products.find((p) => p.category_name === 'Helados');
+    assert.ok(helado);
     const drinkOnly = store.createOrder({
       orderType: 'mostrador',
       paymentMethod: 'efectivo',
-      items: [{ variantId: lataQuilmes.variants[0].id, quantity: 1 }],
+      items: [
+        { variantId: lataQuilmes.variants[0].id, quantity: 1 },
+        { variantId: helado.variants[0].id, quantity: 1 },
+      ],
     });
     const kitchenAfterDrink = store.getKitchenSummary();
     assert.ok(!kitchenAfterDrink.orders.some((o) => o.id === drinkOnly.id));
