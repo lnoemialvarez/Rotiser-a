@@ -45,6 +45,9 @@ const state = {
   paymentMethod: 'efectivo',
   editingNoteUid: null,
   liveOrders: [],
+  openOrders: [],
+  addingToOrderId: null,
+  payingOrderId: null,
 };
 
 const el = {
@@ -53,8 +56,13 @@ const el = {
   productGrid: document.getElementById('productGrid'),
   cartItems: document.getElementById('cartItems'),
   cartTotal: document.getElementById('cartTotal'),
+  addToOrderBanner: document.getElementById('addToOrderBanner'),
+  addToOrderLabel: document.getElementById('addToOrderLabel'),
+  btnCancelAddToOrder: document.getElementById('btnCancelAddToOrder'),
   btnOpenCheckout: document.getElementById('btnOpenCheckout'),
+  btnOpenTableModal: document.getElementById('btnOpenTableModal'),
   btnClearCart: document.getElementById('btnClearCart'),
+  openOrdersRow: document.getElementById('openOrdersRow'),
   liveOrdersRow: document.getElementById('liveOrdersRow'),
   orderDetailModal: document.getElementById('orderDetailModal'),
   orderDetailTitle: document.getElementById('orderDetailTitle'),
@@ -63,6 +71,10 @@ const el = {
   variantModalTitle: document.getElementById('variantModalTitle'),
   variantModalBody: document.getElementById('variantModalBody'),
   checkoutModal: document.getElementById('checkoutModal'),
+  checkoutModalTitle: document.getElementById('checkoutModalTitle'),
+  checkoutNewOrderFields: document.getElementById('checkoutNewOrderFields'),
+  payMarkDeliveredRow: document.getElementById('payMarkDeliveredRow'),
+  payMarkDeliveredChk: document.getElementById('payMarkDeliveredChk'),
   checkoutTotalAmount: document.getElementById('checkoutTotalAmount'),
   checkoutItemCount: document.getElementById('checkoutItemCount'),
   checkoutSummaryList: document.getElementById('checkoutSummaryList'),
@@ -76,6 +88,13 @@ const el = {
   mixTransferencia: document.getElementById('mixTransferencia'),
   mixDiffLabel: document.getElementById('mixDiffLabel'),
   btnConfirmOrder: document.getElementById('btnConfirmOrder'),
+  openTableModal: document.getElementById('openTableModal'),
+  openTableTotalAmount: document.getElementById('openTableTotalAmount'),
+  openTableItemCount: document.getElementById('openTableItemCount'),
+  openTableNumber: document.getElementById('openTableNumber'),
+  openTableCustomer: document.getElementById('openTableCustomer'),
+  openTableNotes: document.getElementById('openTableNotes'),
+  btnConfirmOpenTable: document.getElementById('btnConfirmOpenTable'),
   noteModal: document.getElementById('noteModal'),
   noteModalTitle: document.getElementById('noteModalTitle'),
   quickNoteChips: document.getElementById('quickNoteChips'),
@@ -484,10 +503,44 @@ function isNoNoteCategory(categoryName) {
   );
 }
 
+function findOrderById(orderId) {
+  const id = Number(orderId);
+  return (
+    state.openOrders.find((o) => o.id === id) ||
+    state.liveOrders.find((o) => o.id === id) ||
+    null
+  );
+}
+
+function getCheckoutActiveTotal() {
+  if (state.payingOrderId) {
+    const order = findOrderById(state.payingOrderId);
+    if (order) return Number(order.total || 0);
+  }
+  return getCartTotal();
+}
+
 function renderCart() {
   const total = getCartTotal();
   el.cartTotal.textContent = formatMoney(total);
   el.btnOpenCheckout.disabled = state.cart.length === 0;
+
+  const targetOrder = state.addingToOrderId ? findOrderById(state.addingToOrderId) : null;
+  if (state.addingToOrderId && !targetOrder) {
+    state.addingToOrderId = null;
+  }
+
+  if (state.addingToOrderId && targetOrder) {
+    el.addToOrderBanner.classList.remove('hidden');
+    el.addToOrderLabel.textContent = `Agregando a #${targetOrder.order_number} · Mesa ${targetOrder.table_number || '-'}`;
+    el.btnOpenCheckout.textContent = `Agregar a Mesa ${targetOrder.table_number || '#' + targetOrder.order_number}`;
+    el.btnOpenTableModal.classList.add('hidden');
+  } else {
+    el.addToOrderBanner.classList.add('hidden');
+    el.btnOpenCheckout.textContent = 'Cerrar Pedido';
+    el.btnOpenTableModal.classList.remove('hidden');
+    el.btnOpenTableModal.disabled = state.cart.length === 0;
+  }
 
   if (state.cart.length === 0) {
     el.cartItems.innerHTML =
@@ -538,7 +591,7 @@ function renderCart() {
 }
 
 function updatePaymentPreviews() {
-  const total = getCartTotal();
+  const total = getCheckoutActiveTotal();
   el.cashBox.style.display = state.paymentMethod === 'efectivo' ? 'block' : 'none';
   el.mixedBox.style.display = state.paymentMethod === 'mixto' ? 'block' : 'none';
 
@@ -570,6 +623,12 @@ function updatePaymentPreviews() {
 
 function openCheckoutModal() {
   if (state.cart.length === 0) return;
+  state.payingOrderId = null;
+  el.checkoutModalTitle.textContent = 'Cerrar Pedido';
+  el.checkoutNewOrderFields.classList.remove('hidden');
+  el.payMarkDeliveredRow.classList.add('hidden');
+  el.btnConfirmOrder.textContent = 'Confirmar y Enviar a Cocina';
+
   const total = getCartTotal();
   const count = state.cart.reduce((s, i) => s + i.quantity, 0);
   el.checkoutTotalAmount.textContent = formatMoney(total);
@@ -585,6 +644,55 @@ function openCheckoutModal() {
     .join('');
   updatePaymentPreviews();
   el.checkoutModal.classList.remove('hidden');
+}
+
+function openPayModal(orderId) {
+  const order = findOrderById(orderId);
+  if (!order || !order.is_open) return;
+
+  state.payingOrderId = order.id;
+  el.checkoutModalTitle.textContent = `Cobrar Mesa ${order.table_number || '-'} (#${order.order_number})`;
+  el.checkoutNewOrderFields.classList.add('hidden');
+  el.btnConfirmOrder.textContent = 'Confirmar Cobro';
+
+  const needsKitchen = orderNeedsKitchen(order);
+  const canDeliver = !needsKitchen || order.kitchen_status === 'ready';
+  el.payMarkDeliveredRow.classList.toggle('hidden', !canDeliver);
+  el.payMarkDeliveredChk.checked = canDeliver;
+
+  const count = order.items.reduce((s, i) => s + i.quantity, 0);
+  el.checkoutTotalAmount.textContent = formatMoney(order.total);
+  el.checkoutItemCount.textContent = `${count} ${count === 1 ? 'producto' : 'productos'}`;
+  el.checkoutSummaryList.innerHTML = order.items
+    .map((it) => {
+      const varTxt =
+        it.variant_name === 'Única' || it.variant_name === 'Combo completo'
+          ? ''
+          : ` (${escapeHtml(it.variant_name)})`;
+      return `<div style="display:flex;justify-content:space-between;padding:2px 0;">
+        <span>${it.quantity}x ${escapeHtml(it.product_name)}${varTxt}</span>
+        <strong>${formatMoney(it.subtotal)}</strong>
+      </div>`;
+    })
+    .join('');
+  el.cashReceived.value = '';
+  el.mixEfectivo.value = '0';
+  el.mixTransferencia.value = '0';
+  updatePaymentPreviews();
+  el.checkoutModal.classList.remove('hidden');
+}
+
+function openOpenTableModal() {
+  if (state.cart.length === 0) return;
+  const total = getCartTotal();
+  const count = state.cart.reduce((s, i) => s + i.quantity, 0);
+  el.openTableTotalAmount.textContent = formatMoney(total);
+  el.openTableItemCount.textContent = `${count} ${count === 1 ? 'producto' : 'productos'}`;
+  el.openTableNumber.value = '';
+  el.openTableCustomer.value = '';
+  el.openTableNotes.value = '';
+  el.openTableModal.classList.remove('hidden');
+  setTimeout(() => el.openTableNumber.focus(), 50);
 }
 
 function openNoteModal(uid) {
@@ -620,10 +728,52 @@ function openNoteModal(uid) {
   el.noteModal.classList.remove('hidden');
 }
 
+function renderOpenOrders() {
+  if (state.openOrders.length === 0) {
+    el.openOrdersRow.innerHTML =
+      '<div style="color:var(--muted);font-size:0.9rem;">No hay mesas o pedidos abiertos sin cobrar.</div>';
+    return;
+  }
+
+  const badgeClass = {
+    pending: 'badge-low',
+    preparing: 'badge-info',
+    ready: 'badge-ok',
+    delivered: 'badge-ok',
+  };
+
+  el.openOrdersRow.innerHTML = state.openOrders
+    .map((o) => {
+      const deliveredCount = o.items.filter((i) => i.item_delivered).length;
+      const needsKitchen = orderNeedsKitchen(o);
+      const kitchenBadge = !needsKitchen
+        ? '<span class="badge badge-ok">Entrega Caja</span>'
+        : `<span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>`;
+
+      return `
+      <div class="mini-order-pill" style="border-color:#f59e0b;background:#ffffff;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong>Mesa ${escapeHtml(o.table_number || '-')} · #${o.order_number}</strong>
+          ${kitchenBadge}
+        </div>
+        <div style="font-size:0.82rem;color:var(--muted);">
+          ${o.customer_name ? `${escapeHtml(o.customer_name)} · ` : ''}${formatTime(o.created_at)} · <strong style="color:#b45309;">${formatMoney(o.total)}</strong> · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems · ${deliveredCount}/${o.items.length} entreg.
+        </div>
+        <div style="display:flex;gap:5px;margin-top:4px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-add-items-id="${o.id}">+ Agregar</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-detail-id="${o.id}">Detalle</button>
+          <button type="button" class="btn btn-success btn-sm" style="flex:1;" data-pay-id="${o.id}">Cobrar</button>
+        </div>
+      </div>
+    `;
+    })
+    .join('');
+}
+
 function renderLiveOrders() {
   if (state.liveOrders.length === 0) {
     el.liveOrdersRow.innerHTML =
-      '<div style="color:var(--muted);font-size:0.9rem;">No hay pedidos activos en cocina en este momento.</div>';
+      '<div style="color:var(--muted);font-size:0.9rem;">No hay pedidos pagados activos en este momento.</div>';
     return;
   }
 
@@ -649,7 +799,7 @@ function renderLiveOrders() {
       return `
       <div class="mini-order-pill">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>#${o.order_number} ${o.customer_name ? `· ${escapeHtml(o.customer_name)}` : ''}</strong>
+          <strong>#${o.order_number}${o.table_number ? ` · Mesa ${escapeHtml(o.table_number)}` : ''}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}</strong>
           ${statusBadge}
         </div>
         <div style="font-size:0.82rem;color:var(--muted);">
@@ -670,17 +820,20 @@ function renderLiveOrders() {
 }
 
 function openOrderDetail(orderId) {
-  const order = state.liveOrders.find((o) => o.id === Number(orderId));
+  const order = findOrderById(orderId);
   if (!order) return;
 
   const badgeClass = {
     pending: 'badge-low',
     preparing: 'badge-info',
     ready: 'badge-ok',
+    delivered: 'badge-ok',
   };
   const isMostrador = order.order_type === 'mostrador';
 
-  el.orderDetailTitle.textContent = `Pedido #${order.order_number}`;
+  el.orderDetailTitle.textContent = order.table_number
+    ? `Pedido #${order.order_number} · Mesa ${order.table_number}`
+    : `Pedido #${order.order_number}`;
   const itemsHtml = order.items
     .map((it) => {
       const varTxt =
@@ -748,9 +901,12 @@ function openOrderDetail(orderId) {
           : ''
       }
       ${
-        !orderNeedsKitchen(order) || order.kitchen_status === 'ready'
-          ? `<button type="button" class="btn btn-success" data-modal-deliver="${order.id}">Marcar Entregado</button>`
-          : ''
+        order.is_open && order.payment_status === 'unpaid'
+          ? `<button type="button" class="btn btn-primary" data-modal-add-items="${order.id}">+ Agregar productos</button>
+             <button type="button" class="btn btn-success" data-modal-pay="${order.id}">Cobrar Mesa</button>`
+          : !orderNeedsKitchen(order) || order.kitchen_status === 'ready'
+            ? `<button type="button" class="btn btn-success" data-modal-deliver="${order.id}">Marcar Entregado</button>`
+            : ''
       }
     </div>
   `;
@@ -770,19 +926,21 @@ async function loadCatalog() {
 }
 
 async function loadLiveOrders() {
-  const data = await api('/api/orders?activeKitchenOnly=1');
-  state.liveOrders = data.orders;
+  const [openData, liveData] = await Promise.all([
+    api('/api/orders?openOnly=1'),
+    api('/api/orders?paidActiveOnly=1'),
+  ]);
+  state.openOrders = openData.orders || [];
+  state.liveOrders = liveData.orders || [];
+  renderOpenOrders();
   renderLiveOrders();
+  renderCart();
 }
 
-async function confirmOrder() {
-  if (state.cart.length === 0) return;
-  const total = getCartTotal();
+async function confirmAddToOpenOrder() {
+  if (!state.addingToOrderId || state.cart.length === 0) return;
+  const orderId = state.addingToOrderId;
   const payload = {
-    customerName: el.customerName.value.trim(),
-    orderType: state.orderType,
-    paymentMethod: state.paymentMethod,
-    notes: el.orderNotes.value.trim(),
     items: state.cart.map((c) => ({
       variantId: c.variantId,
       quantity: c.quantity,
@@ -790,6 +948,98 @@ async function confirmOrder() {
       extraVariantIds: c.extraVariantIds || [],
     })),
   };
+
+  el.btnOpenCheckout.disabled = true;
+  try {
+    const { order } = await api(`/api/orders/${orderId}/items`, {
+      method: 'POST',
+      body: payload,
+    });
+    showToast(
+      `Ítems agregados a #${order.order_number} (Mesa ${order.table_number || '-'})`
+    );
+    state.cart = [];
+    state.addingToOrderId = null;
+    await Promise.all([loadCatalog(), loadLiveOrders()]);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.btnOpenCheckout.disabled = state.cart.length === 0;
+  }
+}
+
+async function confirmOpenTable() {
+  if (state.cart.length === 0) return;
+  const tableNumber = el.openTableNumber.value.trim();
+  if (!tableNumber) {
+    showToast('Ingresá el número de mesa.', true);
+    el.openTableNumber.focus();
+    return;
+  }
+
+  const payload = {
+    isOpen: true,
+    tableNumber,
+    customerName: el.openTableCustomer.value.trim(),
+    orderType: 'mostrador',
+    notes: el.openTableNotes.value.trim(),
+    items: state.cart.map((c) => ({
+      variantId: c.variantId,
+      quantity: c.quantity,
+      notes: c.notes,
+      extraVariantIds: c.extraVariantIds || [],
+    })),
+  };
+
+  el.btnConfirmOpenTable.disabled = true;
+  try {
+    const { order } = await api('/api/orders', { method: 'POST', body: payload });
+    el.openTableModal.classList.add('hidden');
+    showToast(
+      `Mesa ${order.table_number} abierta (#${order.order_number}) · ${formatMoney(order.total)}`
+    );
+
+    state.cart = [];
+    el.openTableNumber.value = '';
+    el.openTableCustomer.value = '';
+    el.openTableNotes.value = '';
+    renderCart();
+
+    if (state.comandaEnabled) {
+      el.ticketPreview.textContent = buildTicketText(order);
+      el.ticketModal.classList.remove('hidden');
+    }
+
+    await Promise.all([loadCatalog(), loadLiveOrders()]);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.btnConfirmOpenTable.disabled = false;
+  }
+}
+
+async function confirmOrder() {
+  const isPayingOpen = Boolean(state.payingOrderId);
+  if (!isPayingOpen && state.cart.length === 0) return;
+
+  const total = getCheckoutActiveTotal();
+  const payload = isPayingOpen
+    ? {
+        paymentMethod: state.paymentMethod,
+        markDelivered: Boolean(el.payMarkDeliveredChk.checked && !el.payMarkDeliveredRow.classList.contains('hidden')),
+      }
+    : {
+        customerName: el.customerName.value.trim(),
+        orderType: state.orderType,
+        paymentMethod: state.paymentMethod,
+        notes: el.orderNotes.value.trim(),
+        items: state.cart.map((c) => ({
+          variantId: c.variantId,
+          quantity: c.quantity,
+          notes: c.notes,
+          extraVariantIds: c.extraVariantIds || [],
+        })),
+      };
 
   if (state.paymentMethod === 'efectivo') {
     const rec = Number(el.cashReceived.value || 0);
@@ -803,17 +1053,26 @@ async function confirmOrder() {
 
   el.btnConfirmOrder.disabled = true;
   try {
-    const { order } = await api('/api/orders', { method: 'POST', body: payload });
+    const endpoint = isPayingOpen
+      ? `/api/orders/${state.payingOrderId}/pay`
+      : '/api/orders';
+    const { order } = await api(endpoint, { method: 'POST', body: payload });
     el.checkoutModal.classList.add('hidden');
-    showToast(`Pedido #${order.order_number} cerrado (${formatMoney(order.total)})`);
 
-    state.cart = [];
-    el.customerName.value = '';
-    el.orderNotes.value = '';
+    if (isPayingOpen) {
+      state.payingOrderId = null;
+      showToast(`Mesa ${order.table_number || '-'} (#${order.order_number}) cobrada (${formatMoney(order.total)})`);
+    } else {
+      showToast(`Pedido #${order.order_number} cerrado (${formatMoney(order.total)})`);
+      state.cart = [];
+      el.customerName.value = '';
+      el.orderNotes.value = '';
+      renderCart();
+    }
+
     el.cashReceived.value = '';
     el.mixEfectivo.value = '0';
     el.mixTransferencia.value = '0';
-    renderCart();
 
     if (state.comandaEnabled) {
       el.ticketPreview.textContent = buildTicketText(order);
@@ -1055,10 +1314,26 @@ el.btnClearCart.addEventListener('click', () => {
   renderCart();
 });
 
-el.btnOpenCheckout.addEventListener('click', openCheckoutModal);
+el.btnOpenCheckout.addEventListener('click', () => {
+  if (state.addingToOrderId) {
+    confirmAddToOpenOrder();
+  } else {
+    openCheckoutModal();
+  }
+});
+el.btnOpenTableModal.addEventListener('click', openOpenTableModal);
+el.btnCancelAddToOrder.addEventListener('click', () => {
+  state.addingToOrderId = null;
+  renderCart();
+});
 document.getElementById('closeCheckoutModal').addEventListener('click', () => {
+  state.payingOrderId = null;
   el.checkoutModal.classList.add('hidden');
 });
+document.getElementById('closeOpenTableModal').addEventListener('click', () => {
+  el.openTableModal.classList.add('hidden');
+});
+el.btnConfirmOpenTable.addEventListener('click', confirmOpenTable);
 
 document.querySelectorAll('[data-order-type]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1082,7 +1357,7 @@ document.querySelectorAll('[data-pay]').forEach((btn) => {
 document.querySelectorAll('.cash-quick').forEach((btn) => {
   btn.addEventListener('click', () => {
     const val = btn.dataset.cash;
-    el.cashReceived.value = val === 'exact' ? String(getCartTotal()) : val;
+    el.cashReceived.value = val === 'exact' ? String(getCheckoutActiveTotal()) : val;
     updatePaymentPreviews();
   });
 });
@@ -1141,6 +1416,26 @@ async function markOrderDelivered(orderId) {
   }
 }
 
+el.openOrdersRow.addEventListener('click', (ev) => {
+  const addBtn = ev.target.closest('[data-add-items-id]');
+  if (addBtn) {
+    state.addingToOrderId = Number(addBtn.dataset.addItemsId);
+    renderCart();
+    const order = findOrderById(state.addingToOrderId);
+    showToast(`Seleccioná productos para agregar a Mesa ${order?.table_number || '-'}`);
+    return;
+  }
+  const detailBtn = ev.target.closest('[data-detail-id]');
+  if (detailBtn) {
+    openOrderDetail(detailBtn.dataset.detailId);
+    return;
+  }
+  const payBtn = ev.target.closest('[data-pay-id]');
+  if (payBtn) {
+    openPayModal(payBtn.dataset.payId);
+  }
+});
+
 el.liveOrdersRow.addEventListener('click', (ev) => {
   const detailBtn = ev.target.closest('[data-detail-id]');
   if (detailBtn) {
@@ -1168,8 +1463,11 @@ el.orderDetailBody.addEventListener('change', async (ev) => {
       method: 'PATCH',
       body: { delivered },
     });
-    const idx = state.liveOrders.findIndex((o) => o.id === order.id);
-    if (idx !== -1) state.liveOrders[idx] = order;
+    const idxLive = state.liveOrders.findIndex((o) => o.id === order.id);
+    if (idxLive !== -1) state.liveOrders[idxLive] = order;
+    const idxOpen = state.openOrders.findIndex((o) => o.id === order.id);
+    if (idxOpen !== -1) state.openOrders[idxOpen] = order;
+    renderOpenOrders();
     renderLiveOrders();
     openOrderDetail(order.id);
   } catch (err) {
@@ -1179,6 +1477,21 @@ el.orderDetailBody.addEventListener('change', async (ev) => {
 });
 
 el.orderDetailBody.addEventListener('click', (ev) => {
+  const addBtn = ev.target.closest('[data-modal-add-items]');
+  if (addBtn) {
+    el.orderDetailModal.classList.add('hidden');
+    state.addingToOrderId = Number(addBtn.dataset.modalAddItems);
+    renderCart();
+    const order = findOrderById(state.addingToOrderId);
+    showToast(`Seleccioná productos para agregar a Mesa ${order?.table_number || '-'}`);
+    return;
+  }
+  const payBtn = ev.target.closest('[data-modal-pay]');
+  if (payBtn) {
+    el.orderDetailModal.classList.add('hidden');
+    openPayModal(payBtn.dataset.modalPay);
+    return;
+  }
   const deliverBtn = ev.target.closest('[data-modal-deliver]');
   if (deliverBtn) {
     markOrderDelivered(deliverBtn.dataset.modalDeliver);
@@ -1186,7 +1499,7 @@ el.orderDetailBody.addEventListener('click', (ev) => {
   }
   const comandaBtn = ev.target.closest('[data-modal-comanda]');
   if (comandaBtn) {
-    const order = state.liveOrders.find((o) => o.id === Number(comandaBtn.dataset.modalComanda));
+    const order = findOrderById(comandaBtn.dataset.modalComanda);
     if (order) {
       el.orderDetailModal.classList.add('hidden');
       el.ticketPreview.textContent = buildTicketText(order);
