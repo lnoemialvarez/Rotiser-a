@@ -48,9 +48,20 @@ const state = {
   openOrders: [],
   addingToOrderId: null,
   payingOrderId: null,
+  activeTab: 'new',
 };
 
 const el = {
+  viewNewOrder: document.getElementById('viewNewOrder'),
+  viewOpenOrders: document.getElementById('viewOpenOrders'),
+  viewLiveOrders: document.getElementById('viewLiveOrders'),
+  tabBtnNew: document.getElementById('tabBtnNew'),
+  tabBtnOpen: document.getElementById('tabBtnOpen'),
+  tabBtnLive: document.getElementById('tabBtnLive'),
+  openOrdersBadge: document.getElementById('openOrdersBadge'),
+  liveOrdersBadge: document.getElementById('liveOrdersBadge'),
+  btnGoNewFromOpen: document.getElementById('btnGoNewFromOpen'),
+  btnGoNewFromLive: document.getElementById('btnGoNewFromLive'),
   searchInput: document.getElementById('searchInput'),
   categoryPills: document.getElementById('categoryPills'),
   productGrid: document.getElementById('productGrid'),
@@ -728,10 +739,50 @@ function openNoteModal(uid) {
   el.noteModal.classList.remove('hidden');
 }
 
+function setActiveTab(tabName) {
+  state.activeTab = tabName;
+  el.tabBtnNew.classList.toggle('active', tabName === 'new');
+  el.tabBtnOpen.classList.toggle('active', tabName === 'open');
+  el.tabBtnLive.classList.toggle('active', tabName === 'live');
+  el.viewNewOrder.classList.toggle('hidden', tabName !== 'new');
+  el.viewOpenOrders.classList.toggle('hidden', tabName !== 'open');
+  el.viewLiveOrders.classList.toggle('hidden', tabName !== 'live');
+}
+
+function updateTabBadges() {
+  el.openOrdersBadge.textContent = String(state.openOrders.length);
+  el.openOrdersBadge.classList.toggle('has-open', state.openOrders.length > 0);
+  el.liveOrdersBadge.textContent = String(state.liveOrders.length);
+  el.liveOrdersBadge.classList.toggle('has-live', state.liveOrders.length > 0);
+}
+
+function buildItemsPreviewHtml(items) {
+  const shown = items.slice(0, 4);
+  const rows = shown
+    .map((it) => {
+      const varTxt =
+        it.variant_name === 'Única' || it.variant_name === 'Combo completo'
+          ? ''
+          : ` (${escapeHtml(it.variant_name)})`;
+      const doneStyle = it.item_delivered ? 'text-decoration:line-through;opacity:0.55;' : '';
+      return `<div style="display:flex;justify-content:space-between;gap:6px;${doneStyle}">
+        <span>${it.quantity}x ${escapeHtml(it.product_name)}${varTxt}</span>
+        <span style="color:var(--muted);">${formatMoney(it.subtotal)}</span>
+      </div>`;
+    })
+    .join('');
+  const remaining = items.length - shown.length;
+  const moreRow =
+    remaining > 0
+      ? `<div style="font-size:0.78rem;color:var(--muted);">+ ${remaining} producto(s) más...</div>`
+      : '';
+  return `<div class="caja-order-items-preview">${rows}${moreRow}</div>`;
+}
+
 function renderOpenOrders() {
   if (state.openOrders.length === 0) {
     el.openOrdersRow.innerHTML =
-      '<div style="color:var(--muted);font-size:0.9rem;">No hay mesas o pedidos abiertos sin cobrar.</div>';
+      '<div style="color:var(--muted);font-size:0.95rem;padding:24px 8px;grid-column:1/-1;text-align:center;">No hay mesas o pedidos abiertos sin cobrar.</div>';
     return;
   }
 
@@ -751,20 +802,30 @@ function renderOpenOrders() {
         : `<span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>`;
 
       return `
-      <div class="mini-order-pill" style="border-color:#f59e0b;background:#ffffff;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <strong>Mesa ${escapeHtml(o.table_number || '-')} · #${o.order_number}</strong>
+      <article class="caja-order-card" style="border-color:#f59e0b;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <div style="font-size:1.1rem;font-weight:800;">Mesa ${escapeHtml(o.table_number || '-')} · #${o.order_number}</div>
+            <div style="font-size:0.82rem;color:var(--muted);">
+              ${o.customer_name ? `${escapeHtml(o.customer_name)} · ` : ''}${formatTime(o.created_at)} · ${deliveredCount}/${o.items.length} entreg.
+            </div>
+          </div>
           ${kitchenBadge}
         </div>
-        <div style="font-size:0.82rem;color:var(--muted);">
-          ${o.customer_name ? `${escapeHtml(o.customer_name)} · ` : ''}${formatTime(o.created_at)} · <strong style="color:#b45309;">${formatMoney(o.total)}</strong> · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems · ${deliveredCount}/${o.items.length} entreg.
+
+        ${buildItemsPreviewHtml(o.items)}
+
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:1.05rem;font-weight:800;border-top:1px solid var(--border);padding-top:8px;">
+          <span style="color:var(--muted);font-size:0.85rem;font-weight:600;">Total acumulado</span>
+          <span style="color:#b45309;">${formatMoney(o.total)}</span>
         </div>
-        <div style="display:flex;gap:5px;margin-top:4px;flex-wrap:wrap;">
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-add-items-id="${o.id}">+ Agregar</button>
           <button type="button" class="btn btn-secondary btn-sm" data-detail-id="${o.id}">Detalle</button>
           <button type="button" class="btn btn-success btn-sm" style="flex:1;" data-pay-id="${o.id}">Cobrar</button>
         </div>
-      </div>
+      </article>
     `;
     })
     .join('');
@@ -773,7 +834,7 @@ function renderOpenOrders() {
 function renderLiveOrders() {
   if (state.liveOrders.length === 0) {
     el.liveOrdersRow.innerHTML =
-      '<div style="color:var(--muted);font-size:0.9rem;">No hay pedidos pagados activos en este momento.</div>';
+      '<div style="color:var(--muted);font-size:0.95rem;padding:24px 8px;grid-column:1/-1;text-align:center;">No hay pedidos pagados activos en este momento.</div>';
     return;
   }
 
@@ -797,15 +858,25 @@ function renderLiveOrders() {
         : `<span class="badge ${badgeClass[o.kitchen_status] || 'badge-info'}">${STATUS_LABELS[o.kitchen_status] || o.kitchen_status}</span>`;
 
       return `
-      <div class="mini-order-pill">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>#${o.order_number}${o.table_number ? ` · Mesa ${escapeHtml(o.table_number)}` : ''}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}</strong>
+      <article class="caja-order-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <div style="font-size:1.05rem;font-weight:800;">#${o.order_number}${o.table_number ? ` · Mesa ${escapeHtml(o.table_number)}` : ''}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}</div>
+            <div style="font-size:0.82rem;color:var(--muted);">
+              ${formatTime(o.created_at)} · ${o.order_type === 'retiro' ? 'Para retirar' : 'Mostrador'}${mostradorProgress}
+            </div>
+          </div>
           ${statusBadge}
         </div>
-        <div style="font-size:0.82rem;color:var(--muted);">
-          ${formatTime(o.created_at)} · ${formatMoney(o.total)} · ${o.items.reduce((s, i) => s + i.quantity, 0)} ítems${mostradorProgress}
+
+        ${buildItemsPreviewHtml(o.items)}
+
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:1rem;font-weight:800;border-top:1px solid var(--border);padding-top:8px;">
+          <span style="color:var(--muted);font-size:0.85rem;font-weight:600;">Total pagado</span>
+          <span>${formatMoney(o.total)}</span>
         </div>
-        <div style="display:flex;gap:6px;margin-top:2px;">
+
+        <div style="display:flex;gap:6px;">
           <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-detail-id="${o.id}">Ver detalle</button>
           ${
             canDeliver
@@ -813,7 +884,7 @@ function renderLiveOrders() {
               : ''
           }
         </div>
-      </div>
+      </article>
     `;
     })
     .join('');
@@ -932,6 +1003,7 @@ async function loadLiveOrders() {
   ]);
   state.openOrders = openData.orders || [];
   state.liveOrders = liveData.orders || [];
+  updateTabBadges();
   renderOpenOrders();
   renderLiveOrders();
   renderCart();
@@ -1416,11 +1488,18 @@ async function markOrderDelivered(orderId) {
   }
 }
 
+[el.tabBtnNew, el.tabBtnOpen, el.tabBtnLive].forEach((btn) => {
+  btn.addEventListener('click', () => setActiveTab(btn.dataset.cajaTab));
+});
+el.btnGoNewFromOpen.addEventListener('click', () => setActiveTab('new'));
+el.btnGoNewFromLive.addEventListener('click', () => setActiveTab('new'));
+
 el.openOrdersRow.addEventListener('click', (ev) => {
   const addBtn = ev.target.closest('[data-add-items-id]');
   if (addBtn) {
     state.addingToOrderId = Number(addBtn.dataset.addItemsId);
     renderCart();
+    setActiveTab('new');
     const order = findOrderById(state.addingToOrderId);
     showToast(`Seleccioná productos para agregar a Mesa ${order?.table_number || '-'}`);
     return;
@@ -1482,6 +1561,7 @@ el.orderDetailBody.addEventListener('click', (ev) => {
     el.orderDetailModal.classList.add('hidden');
     state.addingToOrderId = Number(addBtn.dataset.modalAddItems);
     renderCart();
+    setActiveTab('new');
     const order = findOrderById(state.addingToOrderId);
     showToast(`Seleccioná productos para agregar a Mesa ${order?.table_number || '-'}`);
     return;
