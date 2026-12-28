@@ -40,6 +40,10 @@ textarea {
   font: inherit;
 }
 
+.hidden {
+  display: none !important;
+}
+
 .topbar {
   background: #1f1a17;
   color: #fff;
