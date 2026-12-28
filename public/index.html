@@ -26,7 +26,21 @@
     </div>
   </header>
 
-  <main class="pos-layout">
+  <div class="caja-view-bar" role="tablist" aria-label="Vistas de Caja">
+    <button type="button" class="caja-tab-btn active" id="tabBtnNew" data-caja-tab="new">
+      <span>🛒 Nuevo Pedido</span>
+    </button>
+    <button type="button" class="caja-tab-btn" id="tabBtnOpen" data-caja-tab="open">
+      <span>🍽️ Mesas Abiertas</span>
+      <span id="openOrdersBadge" class="caja-tab-badge">0</span>
+    </button>
+    <button type="button" class="caja-tab-btn" id="tabBtnLive" data-caja-tab="live">
+      <span>🔥 Pedidos en curso</span>
+      <span id="liveOrdersBadge" class="caja-tab-badge">0</span>
+    </button>
+  </div>
+
+  <main id="viewNewOrder" class="pos-layout">
     <section>
       <div class="catalog-toolbar">
         <div class="kiosk-section-head">
@@ -80,20 +94,30 @@
     </aside>
   </main>
 
-  <section id="openOrdersSection" class="card live-strip" style="border-left:5px solid #f59e0b;background:#fffbeb;">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <strong>Pedidos Abiertos / Mesas (Sin cobrar)</strong>
-      <span style="font-size:0.85rem;color:#92400e;">Podés agregar más productos a la mesa y cobrar al finalizar</span>
+  <section id="viewOpenOrders" class="caja-tab-panel hidden">
+    <div class="card" style="padding:16px;border-left:5px solid #f59e0b;background:#fffbeb;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0;font-size:1.25rem;">Mesas Abiertas (Sin cobrar)</h2>
+          <span style="font-size:0.86rem;color:#92400e;">Podés sumar productos a una mesa o cobrar cuando el cliente finalice</span>
+        </div>
+        <button id="btnGoNewFromOpen" type="button" class="btn btn-primary btn-sm">+ Ir a Nuevo Pedido</button>
+      </div>
+      <div id="openOrdersRow" class="caja-orders-grid"></div>
     </div>
-    <div id="openOrdersRow" class="live-orders-row"></div>
   </section>
 
-  <section id="liveOrdersSection" class="card live-strip">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <strong>Pedidos en curso (Pagados / Cocina)</strong>
-      <span style="font-size:0.85rem;color:var(--muted);">Se actualiza automáticamente cuando cocina marca Listo</span>
+  <section id="viewLiveOrders" class="caja-tab-panel hidden">
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0;font-size:1.25rem;">Pedidos en curso (Pagados / Cocina)</h2>
+          <span style="font-size:0.86rem;color:var(--muted);">Se actualiza automáticamente cuando cocina marca Listo</span>
+        </div>
+        <button id="btnGoNewFromLive" type="button" class="btn btn-secondary btn-sm">+ Ir a Nuevo Pedido</button>
+      </div>
+      <div id="liveOrdersRow" class="caja-orders-grid"></div>
     </div>
-    <div id="liveOrdersRow" class="live-orders-row"></div>
   </section>
 
   <!-- Modal selector rápido de variante (1 toque) -->

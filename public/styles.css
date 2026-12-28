@@ -560,6 +560,105 @@ textarea {
   padding: 12px 14px;
 }
 
+.caja-view-bar {
+  max-width: 1520px;
+  margin: 12px auto 0;
+  padding: 0 16px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.caja-tab-btn {
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: var(--shadow);
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+.caja-tab-btn:hover {
+  background: var(--surface-alt);
+}
+
+.caja-tab-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.caja-tab-badge {
+  background: rgba(0, 0, 0, 0.08);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.caja-tab-btn.active .caja-tab-badge {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.caja-tab-btn:not(.active) .caja-tab-badge.has-open {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.caja-tab-btn:not(.active) .caja-tab-badge.has-live {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.caja-tab-panel {
+  max-width: 1520px;
+  margin: 14px auto 24px;
+  padding: 0 16px;
+}
+
+.caja-tab-panel.hidden,
+#viewNewOrder.hidden {
+  display: none;
+}
+
+.caja-orders-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.caja-order-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow);
+}
+
+.caja-order-items-preview {
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .live-orders-row {
   display: flex;
   gap: 10px;
