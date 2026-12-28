@@ -335,6 +335,8 @@ export function createAppServer(options = {}) {
         paymentMethod: urlObj.searchParams.get('paymentMethod') || undefined,
         search: urlObj.searchParams.get('search') || undefined,
         activeKitchenOnly: urlObj.searchParams.get('activeKitchenOnly') === '1',
+        openOnly: urlObj.searchParams.get('openOnly') === '1',
+        paidActiveOnly: urlObj.searchParams.get('paidActiveOnly') === '1',
       });
       return sendJson(res, 200, { orders });
     }
@@ -378,6 +380,34 @@ export function createAppServer(options = {}) {
         Boolean(body.delivered)
       );
       broadcast('order:updated', { order });
+      return sendJson(res, 200, { order });
+    }
+
+    const addItemsMatch = pathname.match(/^\/api\/orders\/(\d+)\/items$/);
+    if (method === 'POST' && addItemsMatch) {
+      if (role !== 'admin' && role !== 'caja') {
+        return sendJson(res, 403, { error: 'Solo Caja o Admin pueden agregar ítems a un pedido abierto.' });
+      }
+      const body = await readJsonBody(req);
+      const result = store.addItemsToOpenOrder(Number(addItemsMatch[1]), body);
+      broadcast('order:updated', {
+        order: result.order,
+        addedNeedsKitchen: result.addedNeedsKitchen,
+      });
+      broadcast('stock:updated', {});
+      broadcast('cash:updated', {});
+      return sendJson(res, 200, result);
+    }
+
+    const payOpenMatch = pathname.match(/^\/api\/orders\/(\d+)\/pay$/);
+    if (method === 'POST' && payOpenMatch) {
+      if (role !== 'admin' && role !== 'caja') {
+        return sendJson(res, 403, { error: 'Solo Caja o Admin pueden cobrar un pedido abierto.' });
+      }
+      const body = await readJsonBody(req);
+      const order = store.payOpenOrder(Number(payOpenMatch[1]), body);
+      broadcast('order:updated', { order });
+      broadcast('cash:updated', {});
       return sendJson(res, 200, { order });
     }
 

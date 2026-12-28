@@ -493,28 +493,208 @@ export function createStore(dbPath, options = {}) {
       .map((item) => ({
         ...item,
         item_delivered: Boolean(item.item_delivered),
+        item_kitchen_done: Boolean(item.item_kitchen_done),
         is_combo: Boolean(item.is_combo),
         combo_components: JSON.parse(item.combo_components_json || '[]'),
       }));
     return {
       ...order,
+      is_open: Boolean(order.is_open),
       payment_details: JSON.parse(order.payment_details_json || '{}'),
       items,
     };
   }
 
-  function createOrder(payload) {
-    const itemsInput = Array.isArray(payload.items) ? payload.items : [];
-    if (itemsInput.length === 0) {
+  function resolveItemsInput(itemsInput) {
+    if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
       throw new AppError('El pedido debe tener al menos un producto.');
     }
+    const getVariant = db.prepare(`
+      SELECT v.*, p.name AS product_name, p.track_stock, p.is_combo, c.name AS category_name
+      FROM product_variants v
+      JOIN products p ON p.id = v.product_id
+      JOIN categories c ON c.id = p.category_id
+      WHERE v.id = ? AND v.active = 1 AND p.active = 1
+    `);
+    const getComboComponents = db.prepare(`
+      SELECT ci.component_product_id, ci.quantity, p.name AS component_name, p.track_stock
+      FROM combo_items ci
+      JOIN products p ON p.id = ci.component_product_id
+      WHERE ci.combo_product_id = ?
+    `);
 
-    const paymentMethod = String(payload.paymentMethod || '').toLowerCase();
+    const resolvedItems = [];
+    let total = 0;
+
+    for (const line of itemsInput) {
+      const variantId = Number(line.variantId);
+      const qty = Number(line.quantity);
+      if (!variantId || !Number.isInteger(qty) || qty <= 0) {
+        throw new AppError('Ítem o cantidad inválida en el pedido.');
+      }
+
+      const variant = getVariant.get(variantId);
+      if (!variant) {
+        throw new AppError('Una de las variantes seleccionadas no existe o está inactiva.');
+      }
+
+      const extraVariantIds = Array.isArray(line.extraVariantIds)
+        ? line.extraVariantIds.map(Number).filter(Boolean)
+        : [];
+      let extrasUnitPrice = 0;
+      for (const exVarId of extraVariantIds) {
+        const exVar = getVariant.get(exVarId);
+        if (!exVar) {
+          throw new AppError('Uno de los adicionales seleccionados no existe o está inactivo.');
+        }
+        extrasUnitPrice += exVar.price;
+      }
+
+      const effectiveUnitPrice = Math.round((variant.price + extrasUnitPrice) * 100) / 100;
+      const subtotal = Math.round(effectiveUnitPrice * qty * 100) / 100;
+      total += subtotal;
+
+      const comboComponents = variant.is_combo
+        ? getComboComponents.all(variant.product_id)
+        : [];
+
+      resolvedItems.push({
+        productId: variant.product_id,
+        variantId: variant.id,
+        categoryName: variant.category_name || '',
+        productName: variant.product_name,
+        variantName: variant.name,
+        quantity: qty,
+        unitPrice: effectiveUnitPrice,
+        subtotal,
+        stockMultiplier: variant.stock_multiplier,
+        trackStock: Boolean(variant.track_stock),
+        isCombo: Boolean(variant.is_combo),
+        comboComponents,
+        notes: String(line.notes || '').trim(),
+      });
+    }
+
+    return { resolvedItems, total: Math.round(total * 100) / 100 };
+  }
+
+  function insertResolvedOrderItems(orderId, orderNumber, resolvedItems, nowIso) {
+    const insertItem = db.prepare(
+      `INSERT INTO order_items (
+        order_id, product_id, variant_id, product_name, variant_name,
+        quantity, unit_price, subtotal, stock_multiplier, notes, item_kitchen_done, is_combo, combo_components_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    );
+    const updateStock = db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?');
+    const insertMovement = db.prepare(
+      `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
+       VALUES (?, ?, 'sale', ?, ?, ?)`
+    );
+
+    for (const item of resolvedItems) {
+      insertItem.run(
+        orderId,
+        item.productId,
+        item.variantId,
+        item.productName,
+        item.variantName,
+        item.quantity,
+        item.unitPrice,
+        item.subtotal,
+        item.stockMultiplier,
+        item.notes,
+        item.isCombo ? 1 : 0,
+        JSON.stringify(item.comboComponents)
+      );
+
+      if (item.isCombo) {
+        for (const comp of item.comboComponents) {
+          if (!comp.track_stock) continue;
+          const used = Math.round(comp.quantity * item.quantity * 1000) / 1000;
+          updateStock.run(used, comp.component_product_id);
+          insertMovement.run(
+            comp.component_product_id,
+            -used,
+            orderId,
+            `Pedido #${orderNumber} (${item.productName})`,
+            nowIso
+          );
+        }
+      } else if (item.trackStock) {
+        const used = Math.round(item.quantity * item.stockMultiplier * 1000) / 1000;
+        updateStock.run(used, item.productId);
+        insertMovement.run(
+          item.productId,
+          -used,
+          orderId,
+          `Pedido #${orderNumber} (${item.variantName})`,
+          nowIso
+        );
+      }
+    }
+  }
+
+  function computePaymentFields({ total, paymentMethod, paymentDetails: rawDetails, cashReceived: rawCash }) {
     if (!PAYMENT_METHODS.has(paymentMethod)) {
       throw new AppError('Medio de pago inválido.');
     }
 
-    const orderType = String(payload.orderType || 'mostrador').toLowerCase();
+    let paymentDetails =
+      rawDetails && typeof rawDetails === 'object' ? { ...rawDetails } : {};
+    let cashReceived = Number(rawCash ?? 0);
+    let changeGiven = 0;
+
+    if (paymentMethod === 'efectivo') {
+      if (!Number.isFinite(cashReceived) || cashReceived <= 0) {
+        cashReceived = total;
+      }
+      if (cashReceived < total) {
+        throw new AppError('El monto recibido en efectivo es menor al total.');
+      }
+      changeGiven = Math.round((cashReceived - total) * 100) / 100;
+      paymentDetails = { efectivo: total, recibido: cashReceived, vuelto: changeGiven };
+    } else if (paymentMethod === 'mixto') {
+      const ef = Number(paymentDetails.efectivo ?? 0);
+      const tr = Number(paymentDetails.transferencia ?? 0);
+      const ta = Number(paymentDetails.tarjeta ?? 0);
+      if (
+        !Number.isFinite(ef) ||
+        !Number.isFinite(tr) ||
+        !Number.isFinite(ta) ||
+        ef < 0 ||
+        tr < 0 ||
+        ta < 0
+      ) {
+        throw new AppError('Montos inválidos en pago mixto.');
+      }
+      const sum = Math.round((ef + tr + ta) * 100) / 100;
+      if (Math.abs(sum - total) > 0.01) {
+        throw new AppError(
+          `La suma del pago mixto ($${sum}) debe coincidir con el total ($${total}).`
+        );
+      }
+      cashReceived = ef;
+      changeGiven = 0;
+      paymentDetails = { efectivo: ef, transferencia: tr, tarjeta: ta };
+    } else {
+      cashReceived = 0;
+      changeGiven = 0;
+      paymentDetails = { [paymentMethod]: total };
+    }
+
+    return { paymentDetails, cashReceived, changeGiven };
+  }
+
+  function createOrder(payload) {
+    const isOpen = Boolean(payload.isOpen);
+    const tableNumber = String(payload.tableNumber || '').trim();
+    if (isOpen && !tableNumber) {
+      throw new AppError('Ingresá el número de mesa para abrir el pedido.');
+    }
+
+    const orderType = isOpen
+      ? 'mostrador'
+      : String(payload.orderType || 'mostrador').toLowerCase();
     if (!ORDER_TYPES.has(orderType)) {
       throw new AppError('Tipo de pedido inválido.');
     }
@@ -532,71 +712,7 @@ export function createStore(dbPath, options = {}) {
         .get(businessDate);
       const orderNumber = nextNumRow.next_num;
 
-      const resolvedItems = [];
-      let total = 0;
-
-      const getVariant = db.prepare(`
-        SELECT v.*, p.name AS product_name, p.track_stock, p.is_combo, c.name AS category_name
-        FROM product_variants v
-        JOIN products p ON p.id = v.product_id
-        JOIN categories c ON c.id = p.category_id
-        WHERE v.id = ? AND v.active = 1 AND p.active = 1
-      `);
-      const getComboComponents = db.prepare(`
-        SELECT ci.component_product_id, ci.quantity, p.name AS component_name, p.track_stock
-        FROM combo_items ci
-        JOIN products p ON p.id = ci.component_product_id
-        WHERE ci.combo_product_id = ?
-      `);
-
-      for (const line of itemsInput) {
-        const variantId = Number(line.variantId);
-        const qty = Number(line.quantity);
-        if (!variantId || !Number.isInteger(qty) || qty <= 0) {
-          throw new AppError('Ítem o cantidad inválida en el pedido.');
-        }
-
-        const variant = getVariant.get(variantId);
-        if (!variant) {
-          throw new AppError('Una de las variantes seleccionadas no existe o está inactiva.');
-        }
-
-        const extraVariantIds = Array.isArray(line.extraVariantIds)
-          ? line.extraVariantIds.map(Number).filter(Boolean)
-          : [];
-        let extrasUnitPrice = 0;
-        for (const exVarId of extraVariantIds) {
-          const exVar = getVariant.get(exVarId);
-          if (!exVar) {
-            throw new AppError('Uno de los adicionales seleccionados no existe o está inactivo.');
-          }
-          extrasUnitPrice += exVar.price;
-        }
-
-        const effectiveUnitPrice = Math.round((variant.price + extrasUnitPrice) * 100) / 100;
-        const subtotal = Math.round(effectiveUnitPrice * qty * 100) / 100;
-        total += subtotal;
-
-        const comboComponents = variant.is_combo
-          ? getComboComponents.all(variant.product_id)
-          : [];
-
-        resolvedItems.push({
-          productId: variant.product_id,
-          variantId: variant.id,
-          categoryName: variant.category_name || '',
-          productName: variant.product_name,
-          variantName: variant.name,
-          quantity: qty,
-          unitPrice: effectiveUnitPrice,
-          subtotal,
-          stockMultiplier: variant.stock_multiplier,
-          trackStock: Boolean(variant.track_stock),
-          isCombo: Boolean(variant.is_combo),
-          comboComponents,
-          notes: String(line.notes || '').trim(),
-        });
-      }
+      const { resolvedItems, total } = resolveItemsInput(payload.items);
 
       const hasHelados = resolvedItems.some(
         (it) => it.categoryName.trim().toLowerCase() === 'helados'
@@ -604,68 +720,49 @@ export function createStore(dbPath, options = {}) {
       const allNonKitchen = resolvedItems.every((it) =>
         NON_KITCHEN_CATEGORIES.has(it.categoryName.trim().toLowerCase())
       );
-      const initialStatus = hasHelados && allNonKitchen ? 'delivered' : 'pending';
+      const initialStatus =
+        allNonKitchen && (hasHelados || isOpen) ? 'delivered' : 'pending';
       const deliveredAt = initialStatus === 'delivered' ? nowIso : null;
 
-      total = Math.round(total * 100) / 100;
-
-      let paymentDetails = payload.paymentDetails && typeof payload.paymentDetails === 'object'
-        ? { ...payload.paymentDetails }
-        : {};
-      let cashReceived = Number(payload.cashReceived ?? 0);
+      let paymentMethod = 'pendiente';
+      let paymentStatus = 'unpaid';
+      let paymentDetails = {};
+      let cashReceived = 0;
       let changeGiven = 0;
+      let paidAt = null;
 
-      if (paymentMethod === 'efectivo') {
-        if (!Number.isFinite(cashReceived) || cashReceived <= 0) {
-          cashReceived = total;
-        }
-        if (cashReceived < total) {
-          throw new AppError('El monto recibido en efectivo es menor al total.');
-        }
-        changeGiven = Math.round((cashReceived - total) * 100) / 100;
-        paymentDetails = { efectivo: total, recibido: cashReceived, vuelto: changeGiven };
-      } else if (paymentMethod === 'mixto') {
-        const ef = Number(paymentDetails.efectivo ?? 0);
-        const tr = Number(paymentDetails.transferencia ?? 0);
-        const ta = Number(paymentDetails.tarjeta ?? 0);
-        if (
-          !Number.isFinite(ef) ||
-          !Number.isFinite(tr) ||
-          !Number.isFinite(ta) ||
-          ef < 0 ||
-          tr < 0 ||
-          ta < 0
-        ) {
-          throw new AppError('Montos inválidos en pago mixto.');
-        }
-        const sum = Math.round((ef + tr + ta) * 100) / 100;
-        if (Math.abs(sum - total) > 0.01) {
-          throw new AppError(
-            `La suma del pago mixto ($${sum}) debe coincidir con el total ($${total}).`
-          );
-        }
-        cashReceived = ef;
-        changeGiven = 0;
-        paymentDetails = { efectivo: ef, transferencia: tr, tarjeta: ta };
-      } else {
-        cashReceived = 0;
-        changeGiven = 0;
-        paymentDetails = { [paymentMethod]: total };
+      if (!isOpen) {
+        paymentMethod = String(payload.paymentMethod || '').toLowerCase();
+        const computed = computePaymentFields({
+          total,
+          paymentMethod,
+          paymentDetails: payload.paymentDetails,
+          cashReceived: payload.cashReceived,
+        });
+        paymentDetails = computed.paymentDetails;
+        cashReceived = computed.cashReceived;
+        changeGiven = computed.changeGiven;
+        paymentStatus = 'paid';
+        paidAt = nowIso;
       }
 
       const orderRes = db
         .prepare(
           `INSERT INTO orders (
-            order_number, business_date, cash_session_id, customer_name, order_type,
-            payment_method, payment_details_json, cash_received, change_given, total,
-            notes, kitchen_status, created_at, delivered_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            order_number, business_date, cash_session_id, customer_name, table_number,
+            is_open, payment_status, order_type, payment_method, payment_details_json,
+            cash_received, change_given, total, notes, kitchen_status, created_at,
+            delivered_at, paid_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           orderNumber,
           businessDate,
           session.id,
           String(payload.customerName || '').trim(),
+          tableNumber,
+          isOpen ? 1 : 0,
+          paymentStatus,
           orderType,
           paymentMethod,
           JSON.stringify(paymentDetails),
@@ -675,65 +772,123 @@ export function createStore(dbPath, options = {}) {
           String(payload.notes || '').trim(),
           initialStatus,
           nowIso,
-          deliveredAt
+          deliveredAt,
+          paidAt
         );
       const orderId = Number(orderRes.lastInsertRowid);
 
-      const insertItem = db.prepare(
-        `INSERT INTO order_items (
-          order_id, product_id, variant_id, product_name, variant_name,
-          quantity, unit_price, subtotal, stock_multiplier, notes, is_combo, combo_components_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      const updateStock = db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?');
-      const insertMovement = db.prepare(
-        `INSERT INTO stock_movements (product_id, delta, reason, reference_id, note, created_at)
-         VALUES (?, ?, 'sale', ?, ?, ?)`
-      );
+      insertResolvedOrderItems(orderId, orderNumber, resolvedItems, nowIso);
+      return getOrderWithItems(orderId);
+    });
+  }
 
-      for (const item of resolvedItems) {
-        insertItem.run(
-          orderId,
-          item.productId,
-          item.variantId,
-          item.productName,
-          item.variantName,
-          item.quantity,
-          item.unitPrice,
-          item.subtotal,
-          item.stockMultiplier,
-          item.notes,
-          item.isCombo ? 1 : 0,
-          JSON.stringify(item.comboComponents)
-        );
+  function addItemsToOpenOrder(orderId, payload) {
+    const id = Number(orderId);
+    const nowIso = new Date().toISOString();
 
-        if (item.isCombo) {
-          for (const comp of item.comboComponents) {
-            if (!comp.track_stock) continue;
-            const used = Math.round(comp.quantity * item.quantity * 1000) / 1000;
-            updateStock.run(used, comp.component_product_id);
-            insertMovement.run(
-              comp.component_product_id,
-              -used,
-              orderId,
-              `Pedido #${orderNumber} (${item.productName})`,
-              nowIso
-            );
-          }
-        } else if (item.trackStock) {
-          const used = Math.round(item.quantity * item.stockMultiplier * 1000) / 1000;
-          updateStock.run(used, item.productId);
-          insertMovement.run(
-            item.productId,
-            -used,
-            orderId,
-            `Pedido #${orderNumber} (${item.variantName})`,
-            nowIso
-          );
-        }
+    return runInTransaction(() => {
+      const existing = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+      if (!existing) throw new AppError('Pedido no encontrado.', 404);
+      if (!existing.is_open || existing.payment_status === 'paid') {
+        throw new AppError('Solo se pueden agregar productos a un pedido abierto sin cobrar.');
+      }
+      if (existing.kitchen_status === 'cancelled') {
+        throw new AppError('El pedido está anulado.');
       }
 
-      return getOrderWithItems(orderId);
+      const { resolvedItems, total: addedTotal } = resolveItemsInput(payload.items);
+      insertResolvedOrderItems(id, existing.order_number, resolvedItems, nowIso);
+
+      const newTotal = Math.round((existing.total + addedTotal) * 100) / 100;
+      const addedNeedsKitchen = resolvedItems.some(
+        (it) => !NON_KITCHEN_CATEGORIES.has(it.categoryName.trim().toLowerCase())
+      );
+
+      let nextKitchenStatus = existing.kitchen_status;
+      let nextReadyAt = existing.ready_at;
+      let nextDeliveredAt = existing.delivered_at;
+      if (addedNeedsKitchen && (existing.kitchen_status === 'ready' || existing.kitchen_status === 'delivered')) {
+        nextKitchenStatus = 'pending';
+        nextReadyAt = null;
+        nextDeliveredAt = null;
+      }
+
+      const extraNote = String(payload.notes || '').trim();
+      const nextNotes = extraNote
+        ? [existing.notes, extraNote].filter(Boolean).join(' | ')
+        : existing.notes;
+
+      db.prepare(
+        `UPDATE orders
+         SET total = ?, kitchen_status = ?, ready_at = ?, delivered_at = ?, notes = ?
+         WHERE id = ?`
+      ).run(newTotal, nextKitchenStatus, nextReadyAt, nextDeliveredAt, nextNotes, id);
+
+      return {
+        order: getOrderWithItems(id),
+        addedItems: resolvedItems,
+        addedNeedsKitchen,
+      };
+    });
+  }
+
+  function payOpenOrder(orderId, payload) {
+    const id = Number(orderId);
+    const nowIso = new Date().toISOString();
+
+    return runInTransaction(() => {
+      const existing = getOrderWithItems(id);
+      if (!existing) throw new AppError('Pedido no encontrado.', 404);
+      if (!existing.is_open || existing.payment_status === 'paid') {
+        throw new AppError('Este pedido ya fue cobrado.');
+      }
+      if (existing.kitchen_status === 'cancelled') {
+        throw new AppError('No se puede cobrar un pedido anulado.');
+      }
+
+      const session = ensureActiveCashSession();
+      const paymentMethod = String(payload.paymentMethod || '').toLowerCase();
+      const computed = computePaymentFields({
+        total: existing.total,
+        paymentMethod,
+        paymentDetails: payload.paymentDetails,
+        cashReceived: payload.cashReceived,
+      });
+
+      const hasKitchenItems = existing.items.some(
+        (it) => !NON_KITCHEN_CATEGORIES.has((it.category_name || '').trim().toLowerCase())
+      );
+      const allDelivered = existing.items.every((it) => it.item_delivered);
+      let nextKitchenStatus = existing.kitchen_status;
+      let nextDeliveredAt = existing.delivered_at;
+      if (
+        payload.markDelivered ||
+        !hasKitchenItems ||
+        (existing.kitchen_status === 'ready' && allDelivered)
+      ) {
+        nextKitchenStatus = 'delivered';
+        nextDeliveredAt = existing.delivered_at || nowIso;
+      }
+
+      db.prepare(
+        `UPDATE orders
+         SET is_open = 0, payment_status = 'paid', cash_session_id = ?,
+             payment_method = ?, payment_details_json = ?, cash_received = ?,
+             change_given = ?, paid_at = ?, kitchen_status = ?, delivered_at = ?
+         WHERE id = ?`
+      ).run(
+        session.id,
+        paymentMethod,
+        JSON.stringify(computed.paymentDetails),
+        computed.cashReceived,
+        computed.changeGiven,
+        nowIso,
+        nextKitchenStatus,
+        nextDeliveredAt,
+        id
+      );
+
+      return getOrderWithItems(id);
     });
   }
 
@@ -744,12 +899,18 @@ export function createStore(dbPath, options = {}) {
     paymentMethod,
     search,
     activeKitchenOnly = false,
+    openOnly = false,
+    paidActiveOnly = false,
     limit = 150,
   } = {}) {
     const conditions = [];
     const params = [];
 
-    if (activeKitchenOnly) {
+    if (openOnly) {
+      conditions.push("is_open = 1 AND kitchen_status != 'cancelled'");
+    } else if (paidActiveOnly) {
+      conditions.push("is_open = 0 AND kitchen_status IN ('pending', 'preparing', 'ready')");
+    } else if (activeKitchenOnly) {
       conditions.push("kitchen_status IN ('pending', 'preparing', 'ready')");
     } else if (status && status !== 'all') {
       conditions.push('kitchen_status = ?');
@@ -802,6 +963,7 @@ export function createStore(dbPath, options = {}) {
       itemsByOrder.get(item.order_id).push({
         ...item,
         item_delivered: Boolean(item.item_delivered),
+        item_kitchen_done: Boolean(item.item_kitchen_done),
         is_combo: Boolean(item.is_combo),
         combo_components: JSON.parse(item.combo_components_json || '[]'),
       });
@@ -809,6 +971,7 @@ export function createStore(dbPath, options = {}) {
 
     return orders.map((o) => ({
       ...o,
+      is_open: Boolean(o.is_open),
       payment_details: JSON.parse(o.payment_details_json || '{}'),
       items: itemsByOrder.get(o.id) || [],
     }));
@@ -842,6 +1005,13 @@ export function createStore(dbPath, options = {}) {
 
     params.push(id);
     db.prepare(`UPDATE orders SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+
+    if (nextStatus === 'ready') {
+      db.prepare('UPDATE order_items SET item_kitchen_done = 1 WHERE order_id = ?').run(id);
+    } else if (nextStatus === 'preparing' && existing.kitchen_status === 'ready') {
+      db.prepare('UPDATE order_items SET item_kitchen_done = 0 WHERE order_id = ?').run(id);
+    }
+
     return getOrderWithItems(id);
   }
 
@@ -936,6 +1106,7 @@ export function createStore(dbPath, options = {}) {
         continue;
       }
       for (const item of order.items) {
+        if (item.item_kitchen_done) continue;
         if (item.is_combo && item.combo_components.length > 0) {
           for (const comp of item.combo_components) {
             const key = `prod:${comp.component_product_id}`;
@@ -996,12 +1167,19 @@ export function createStore(dbPath, options = {}) {
     let validCount = 0;
     let cancelledCount = 0;
     let cancelledTotal = 0;
+    let openTabsCount = 0;
+    let openTabsTotal = 0;
     const validIds = [];
 
     for (const o of orders) {
       if (o.kitchen_status === 'cancelled') {
         cancelledCount += 1;
         cancelledTotal += o.total;
+        continue;
+      }
+      if (o.payment_status === 'unpaid' || o.is_open) {
+        openTabsCount += 1;
+        openTabsTotal += o.total;
         continue;
       }
       validCount += 1;
@@ -1051,6 +1229,8 @@ export function createStore(dbPath, options = {}) {
       validCount,
       cancelledCount,
       cancelledTotal: Math.round(cancelledTotal * 100) / 100,
+      openTabsCount,
+      openTabsTotal: Math.round(openTabsTotal * 100) / 100,
       totalSales: Math.round(totalSales * 100) / 100,
       byPayment,
       expectedCash,
@@ -1260,6 +1440,8 @@ export function createStore(dbPath, options = {}) {
     closeCashSession,
     getCashSummary,
     createOrder,
+    addItemsToOpenOrder,
+    payOpenOrder,
     listOrders,
     getOrder: getOrderWithItems,
     updateKitchenStatus,

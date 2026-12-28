@@ -45,6 +45,7 @@ export const PAYMENT_LABELS = {
   transferencia: 'Transferencia',
   tarjeta: 'Tarjeta',
   mixto: 'Mixto',
+  pendiente: 'Sin cobrar (Mesa)',
 };
 
 export async function api(path, options = {}) {
@@ -228,6 +229,9 @@ export function buildTicketText(order) {
     `Pedido: #${order.order_number}   ${formatTime(order.created_at)}`,
     `Tipo:   ${order.order_type === 'retiro' ? 'Para retirar' : 'Mostrador'}`,
   ];
+  if (order.table_number) {
+    lines.push(`Mesa:   ${order.table_number}`);
+  }
   if (order.customer_name) {
     lines.push(`Cliente: ${order.customer_name}`);
   }

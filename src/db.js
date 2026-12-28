@@ -89,8 +89,11 @@ export function openDatabase(dbPath) {
       business_date TEXT NOT NULL,
       cash_session_id INTEGER REFERENCES cash_sessions(id),
       customer_name TEXT NOT NULL DEFAULT '',
+      table_number TEXT NOT NULL DEFAULT '',
+      is_open INTEGER NOT NULL DEFAULT 0,
+      payment_status TEXT NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('unpaid', 'paid')),
       order_type TEXT NOT NULL DEFAULT 'mostrador' CHECK (order_type IN ('mostrador', 'retiro')),
-      payment_method TEXT NOT NULL CHECK (payment_method IN ('efectivo', 'transferencia', 'tarjeta', 'mixto')),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('efectivo', 'transferencia', 'tarjeta', 'mixto', 'pendiente')),
       payment_details_json TEXT NOT NULL DEFAULT '{}',
       cash_received REAL NOT NULL DEFAULT 0,
       change_given REAL NOT NULL DEFAULT 0,
@@ -102,6 +105,7 @@ export function openDatabase(dbPath) {
       preparing_at TEXT,
       ready_at TEXT,
       delivered_at TEXT,
+      paid_at TEXT,
       cancelled_at TEXT
     );
 
@@ -122,6 +126,7 @@ export function openDatabase(dbPath) {
       stock_multiplier REAL NOT NULL DEFAULT 1,
       notes TEXT NOT NULL DEFAULT '',
       item_delivered INTEGER NOT NULL DEFAULT 0,
+      item_kitchen_done INTEGER NOT NULL DEFAULT 0,
       is_combo INTEGER NOT NULL DEFAULT 0,
       combo_components_json TEXT NOT NULL DEFAULT '[]'
     );
@@ -150,6 +155,71 @@ export function openDatabase(dbPath) {
   const orderItemCols = db.prepare('PRAGMA table_info(order_items)').all();
   if (!orderItemCols.some((c) => c.name === 'item_delivered')) {
     db.exec('ALTER TABLE order_items ADD COLUMN item_delivered INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!orderItemCols.some((c) => c.name === 'item_kitchen_done')) {
+    db.exec('ALTER TABLE order_items ADD COLUMN item_kitchen_done INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const ordersTableRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'")
+    .get();
+  if (ordersTableRow?.sql && !ordersTableRow.sql.includes("'pendiente'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE orders_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_number INTEGER NOT NULL,
+          business_date TEXT NOT NULL,
+          cash_session_id INTEGER REFERENCES cash_sessions(id),
+          customer_name TEXT NOT NULL DEFAULT '',
+          table_number TEXT NOT NULL DEFAULT '',
+          is_open INTEGER NOT NULL DEFAULT 0,
+          payment_status TEXT NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('unpaid', 'paid')),
+          order_type TEXT NOT NULL DEFAULT 'mostrador' CHECK (order_type IN ('mostrador', 'retiro')),
+          payment_method TEXT NOT NULL CHECK (payment_method IN ('efectivo', 'transferencia', 'tarjeta', 'mixto', 'pendiente')),
+          payment_details_json TEXT NOT NULL DEFAULT '{}',
+          cash_received REAL NOT NULL DEFAULT 0,
+          change_given REAL NOT NULL DEFAULT 0,
+          total REAL NOT NULL,
+          notes TEXT NOT NULL DEFAULT '',
+          kitchen_status TEXT NOT NULL DEFAULT 'pending' CHECK (kitchen_status IN ('pending', 'preparing', 'ready', 'delivered', 'cancelled')),
+          cancel_reason TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          preparing_at TEXT,
+          ready_at TEXT,
+          delivered_at TEXT,
+          paid_at TEXT,
+          cancelled_at TEXT
+        );
+        INSERT INTO orders_new (
+          id, order_number, business_date, cash_session_id, customer_name,
+          table_number, is_open, payment_status, order_type, payment_method,
+          payment_details_json, cash_received, change_given, total, notes,
+          kitchen_status, cancel_reason, created_at, preparing_at, ready_at,
+          delivered_at, paid_at, cancelled_at
+        )
+        SELECT
+          id, order_number, business_date, cash_session_id, customer_name,
+          '', 0, 'paid', order_type, payment_method,
+          payment_details_json, cash_received, change_given, total, notes,
+          kitchen_status, cancel_reason, created_at, preparing_at, ready_at,
+          delivered_at, created_at, cancelled_at
+        FROM orders;
+        DROP TABLE orders;
+        ALTER TABLE orders_new RENAME TO orders;
+        CREATE INDEX IF NOT EXISTS idx_orders_business_date ON orders(business_date);
+        CREATE INDEX IF NOT EXISTS idx_orders_kitchen_status ON orders(kitchen_status);
+        CREATE INDEX IF NOT EXISTS idx_orders_session ON orders(cash_session_id);
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
 
   return db;

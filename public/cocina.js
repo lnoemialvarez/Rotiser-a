@@ -129,8 +129,8 @@ function renderOrders() {
                   .join(', ')}</div>`
               : '';
           return `
-            <div class="kds-item">
-              <div class="kds-item-main">${it.quantity}x ${escapeHtml(it.product_name)}${escapeHtml(varTxt)}</div>
+            <div class="kds-item" style="${it.item_kitchen_done ? 'opacity:0.65;' : ''}">
+              <div class="kds-item-main">${it.quantity}x ${escapeHtml(it.product_name)}${escapeHtml(varTxt)}${it.item_kitchen_done ? ' <span style="font-size:0.75rem;color:var(--success);font-weight:700;">✓ Ya salió</span>' : ''}</div>
               ${comboHtml}
               ${it.notes ? `<div class="kds-item-note">⚠ ${escapeHtml(it.notes)}</div>` : ''}
             </div>
@@ -167,7 +167,8 @@ function renderOrders() {
             <div>
               <div class="kds-order-num">
                 #${order.order_number}
-                ${order.customer_name ? `· ${escapeHtml(order.customer_name)}` : ''}
+                ${order.table_number ? ` · Mesa ${escapeHtml(order.table_number)}` : ''}
+                ${order.customer_name ? ` · ${escapeHtml(order.customer_name)}` : ''}
               </div>
               <div style="font-size:0.82rem;opacity:0.95;">
                 ${STATUS_LABELS[order.kitchen_status]} · ${order.order_type === 'retiro' ? 'Para retirar' : 'Mostrador'} · ${formatTime(order.created_at)}
@@ -261,7 +262,14 @@ connectSse({
     }
     refreshKitchen().catch(() => {});
   },
-  'order:updated': () => refreshKitchen().catch(() => {}),
+  'order:updated': (data) => {
+    if (data?.addedNeedsKitchen && data?.order) {
+      playNewOrderChime();
+      const mesa = data.order.table_number ? ` (Mesa ${data.order.table_number})` : '';
+      showToast(`Nuevos ítems en pedido #${data.order.order_number}${mesa}`);
+    }
+    refreshKitchen().catch(() => {});
+  },
   'order:cancelled': () => refreshKitchen().catch(() => {}),
 });
 

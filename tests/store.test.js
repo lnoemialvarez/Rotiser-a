@@ -158,3 +158,96 @@ test('Menú K&M completo, PIN Admin, ventas con empanadas/extras, stock, cocina 
     store.close();
   }
 });
+
+test('pedidos abiertos (mesas): abrir, agregar ítems, preparar en cocina y cobrar', () => {
+  const store = createStore(':memory:');
+  try {
+    store.openCashSession({ openingCash: 5000 });
+    const catalog = store.getCatalog();
+    const pancho = catalog.products.find((p) => p.name === 'Super Pancho');
+    const muzza = catalog.products.find((p) => p.name === 'Muzza');
+    const agua = catalog.products.find((p) => p.name === 'Agua 500cc');
+
+    // Exige número de mesa al abrir pedido sin cobrar
+    assert.throws(
+      () =>
+        store.createOrder({
+          isOpen: true,
+          tableNumber: '   ',
+          items: [{ variantId: pancho.variants[0].id, quantity: 1 }],
+        }),
+      /número de mesa/
+    );
+
+    // Abrir Mesa 4 con 1 Super Pancho ($2500)
+    const openOrder = store.createOrder({
+      isOpen: true,
+      tableNumber: 'Mesa 4',
+      customerName: 'Sofi',
+      items: [{ variantId: pancho.variants[0].id, quantity: 1 }],
+    });
+    assert.equal(openOrder.is_open, true);
+    assert.equal(openOrder.payment_status, 'unpaid');
+    assert.equal(openOrder.table_number, 'Mesa 4');
+    assert.equal(openOrder.total, pancho.variants[0].price);
+
+    // Separado en listOrders(openOnly) y fuera de paidActiveOnly y ventas cobradas
+    assert.equal(store.listOrders({ openOnly: true }).length, 1);
+    assert.equal(store.listOrders({ paidActiveOnly: true }).length, 0);
+    let cash = store.getCashSummary();
+    assert.equal(cash.totalSales, 0);
+    assert.equal(cash.openTabsCount, 1);
+    assert.equal(cash.openTabsTotal, pancho.variants[0].price);
+
+    // Cocina lo prepara y marca LISTO -> el primer ítem queda item_kitchen_done = true
+    store.updateKitchenStatus(openOrder.id, 'preparing');
+    const readyTab = store.updateKitchenStatus(openOrder.id, 'ready');
+    assert.equal(readyTab.items[0].item_kitchen_done, true);
+
+    // Cliente pide 1 Muzza y 1 Agua más -> cocina vuelve a pending solo para preparar lo nuevo
+    const added = store.addItemsToOpenOrder(openOrder.id, {
+      items: [
+        { variantId: muzza.variants[0].id, quantity: 1 },
+        { variantId: agua.variants[0].id, quantity: 1 },
+      ],
+    });
+    assert.equal(added.addedNeedsKitchen, true);
+    assert.equal(added.order.kitchen_status, 'pending');
+    assert.equal(
+      added.order.total,
+      pancho.variants[0].price + muzza.variants[0].price + agua.variants[0].price
+    );
+
+    const kSummary = store.getKitchenSummary();
+    const kTab = kSummary.orders.find((o) => o.id === openOrder.id);
+    assert.ok(kTab);
+    // Cocina ve alimentos (Pancho marcado Ya salió + Muzza nueva), sin Agua
+    assert.equal(kTab.items.length, 2);
+    assert.equal(kTab.items.find((i) => i.product_name === 'Super Pancho').item_kitchen_done, true);
+    assert.equal(kTab.items.find((i) => i.product_name === 'Muzza').item_kitchen_done, false);
+    // Prep summary no vuelve a contar el Super Pancho que ya salió
+    assert.ok(!kSummary.prepSummary.some((p) => p.label.includes('Super Pancho')));
+    assert.equal(kSummary.prepSummary.find((p) => p.label.includes('Muzza')).quantity, 1);
+
+    // Cocina prepara lo nuevo y marca listo; Caja cobra por transferencia
+    store.updateKitchenStatus(openOrder.id, 'ready');
+    const paidOrder = store.payOpenOrder(openOrder.id, {
+      paymentMethod: 'transferencia',
+      markDelivered: true,
+    });
+    assert.equal(paidOrder.is_open, false);
+    assert.equal(paidOrder.payment_status, 'paid');
+    assert.equal(paidOrder.payment_method, 'transferencia');
+    assert.equal(paidOrder.kitchen_status, 'delivered');
+    assert.equal(store.listOrders({ openOnly: true }).length, 0);
+
+    cash = store.getCashSummary();
+    assert.equal(cash.openTabsCount, 0);
+    assert.equal(
+      cash.totalSales,
+      pancho.variants[0].price + muzza.variants[0].price + agua.variants[0].price
+    );
+  } finally {
+    store.close();
+  }
+});

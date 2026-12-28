@@ -285,6 +285,99 @@ test('Aislamiento estricto por rol (Caja, Cocina, Admin), enlaces directos y sub
     );
     assert.equal(cajaDeliver.status, 200);
 
+    // Flujo Pedido Abierto / Mesa desde Caja -> Cocina -> Agregar ítem -> Cobrar
+    const openTableRes = await requestJson(
+      baseUrl,
+      'POST',
+      '/api/orders',
+      {
+        isOpen: true,
+        tableNumber: '7',
+        customerName: 'Mesa Test',
+        items: [{ variantId: pancho.variants[0].id, quantity: 1 }],
+      },
+      cajaCookie
+    );
+    assert.equal(openTableRes.status, 201);
+    const openTabId = openTableRes.data.order.id;
+    assert.equal(openTableRes.data.order.is_open, true);
+    assert.equal(openTableRes.data.order.table_number, '7');
+
+    const openListRes = await requestJson(baseUrl, 'GET', '/api/orders?openOnly=1', null, cajaCookie);
+    assert.ok(openListRes.data.orders.some((o) => o.id === openTabId));
+    const paidListRes = await requestJson(
+      baseUrl,
+      'GET',
+      '/api/orders?paidActiveOnly=1',
+      null,
+      cajaCookie
+    );
+    assert.ok(!paidListRes.data.orders.some((o) => o.id === openTabId));
+
+    // Cocina ve el pedido abierto y lo marca LISTO
+    const kitchenBeforeAdd = await requestJson(
+      baseUrl,
+      'GET',
+      '/api/kitchen/summary',
+      null,
+      cocinaCookie
+    );
+    assert.equal(
+      kitchenBeforeAdd.data.orders.find((o) => o.id === openTabId).table_number,
+      '7'
+    );
+    await requestJson(
+      baseUrl,
+      'PATCH',
+      `/api/orders/${openTabId}/status`,
+      { status: 'ready' },
+      cocinaCookie
+    );
+
+    // Cocina no puede agregar ítems ni cobrar
+    const cocinaAddForbidden = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/orders/${openTabId}/items`,
+      { items: [{ variantId: pancho.variants[0].id, quantity: 1 }] },
+      cocinaCookie
+    );
+    assert.equal(cocinaAddForbidden.status, 403);
+
+    // Caja agrega otro pancho -> vuelve a pending en Cocina y duplica total
+    const addItemsRes = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/orders/${openTabId}/items`,
+      { items: [{ variantId: pancho.variants[0].id, quantity: 1 }] },
+      cajaCookie
+    );
+    assert.equal(addItemsRes.status, 200);
+    assert.equal(addItemsRes.data.addedNeedsKitchen, true);
+    assert.equal(addItemsRes.data.order.kitchen_status, 'pending');
+    assert.equal(addItemsRes.data.order.total, pancho.variants[0].price * 2);
+
+    // Caja cobra la mesa
+    const payOpenRes = await requestJson(
+      baseUrl,
+      'POST',
+      `/api/orders/${openTabId}/pay`,
+      { paymentMethod: 'efectivo', cashReceived: 10000 },
+      cajaCookie
+    );
+    assert.equal(payOpenRes.status, 200);
+    assert.equal(payOpenRes.data.order.is_open, false);
+    assert.equal(payOpenRes.data.order.payment_status, 'paid');
+
+    const openListAfterPay = await requestJson(
+      baseUrl,
+      'GET',
+      '/api/orders?openOnly=1',
+      null,
+      cajaCookie
+    );
+    assert.ok(!openListAfterPay.data.orders.some((o) => o.id === openTabId));
+
     // Regenerar links invalida sesiones anteriores de Caja y Cocina
     await requestJson(baseUrl, 'POST', '/api/admin/rotate-links', {}, adminCookie);
     assert.equal(
